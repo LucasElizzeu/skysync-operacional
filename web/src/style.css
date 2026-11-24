@@ -1496,3 +1496,10 @@ textarea,
 .map-stats > div + div {
   padding-left: 12%;
 }
+
+.map-art .history-map { max-height: clamp(220px, 33vh, 350px); }
+.mobile-map .history-map { background: #183748; border-radius: 10px; }
+.map-source a { color: inherit; }
+.vra-source { color: var(--muted); font-size: .9rem; line-height: 1.6; }
+.vra-source a { color: var(--teal); }
+.scenario-note { color: var(--muted); margin: 0 0 1rem; }

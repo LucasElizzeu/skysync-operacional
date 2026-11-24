@@ -18,7 +18,6 @@ import {
 import {
   api,
   Brand,
-  Demo,
   Feedback,
   message,
   Theme,
@@ -27,6 +26,7 @@ import {
   type Rec,
   useData,
 } from "./shared";
+import { WeekMap, fmt, period } from "./history";
 export function Login({
   onLogin,
   dark,
@@ -36,8 +36,8 @@ export function Login({
   dark: boolean;
   toggle: () => void;
 }) {
-  const { data: referenceInfo } = useData<Rec>("coverage-info");
-  const commercial = referenceInfo?.fixed_wing?.toLocaleString("pt-BR") || "…";
+  const { data: referenceInfo, error: referenceError } =
+    useData<Rec>("vra/info");
   const [role, setRole] = useState<Role>("Gestor"),
     [email, em] = useState(""),
     [password, pw] = useState(""),
@@ -68,12 +68,15 @@ export function Login({
           <span className="platform">Operações aéreas</span>
         </div>
         <div className="actionrow">
-          <Demo />
+          <span className="badge">Histórico ANAC</span>
           <Theme dark={dark} toggle={toggle} />
         </div>
       </header>
       <main className="login-grid">
-        <aside className="map-card" aria-label="Malha da demonstração">
+        <aside
+          className="map-card"
+          aria-label="Malha aérea da semana histórica"
+        >
           <div className="map-top">
             <div className="map-overline">
               <RadioTower size={15} /> CENTRO DE OPERAÇÕES
@@ -84,26 +87,28 @@ export function Login({
               <span>brasileira.</span>
             </h2>
             <p>
-              Operações comerciais observadas em 2025 e voos fictícios de 23 a
-              29 de novembro de 2026.
+              Voos registrados pela ANAC entre os aeroportos do cadastro, de 21
+              a 27 de setembro de 2026.
             </p>
           </div>
           <div className="map-art">
-            <img
-              src="/malha-brasileira.svg"
-              alt="Mapa do Brasil com aeroportos nas cinco regiões e conexão Manaus, Belém e São Luís"
-            />
+            {referenceInfo && <WeekMap info={referenceInfo} />}
           </div>
           <div className="map-bottom">
             <div className="map-caption">
-              <span>• Locais comerciais · 2025　 ━ Rotas fictícias</span>
+              <span>
+                Aeroportos do cadastro · seleção de ligações realizadas
+              </span>
               <Compass size={17} />
             </div>
             <div className="map-stats">
               {[
-                [commercial, "Asa fixa em 2025¹"],
-                ["14", "Na semana fictícia"],
-                ["259", "Voos fictícios"],
+                [referenceInfo?.airports.length ?? "…", "No cadastro"],
+                [referenceInfo?.active_airports ?? "…", "Com voos realizados"],
+                [
+                  referenceInfo ? fmt(referenceInfo.counts.REALIZADO) : "…",
+                  "Etapas realizadas",
+                ],
               ].map(([n, t]) => (
                 <div key={t}>
                   <strong>{n}</strong>
@@ -112,8 +117,11 @@ export function Login({
               ))}
             </div>
             <small className="map-source">
-              ¹ {referenceInfo?.explicit_fixed} com serviço comercial explícito
-              e {referenceInfo?.inferred_fixed} com indício de táxi-aéreo.
+              {referenceInfo && (
+                <a href={referenceInfo.source}>
+                  ANAC · Voo Regular Ativo · {period}
+                </a>
+              )}
             </small>
           </div>
         </aside>
@@ -205,50 +213,54 @@ export function Login({
                 {show ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
             </div>
-            <Feedback>{error}</Feedback>
+            <Feedback>{error || referenceError}</Feedback>
             <button className="primary login-submit" disabled={busy}>
               <ShieldCheck size={18} />
               {busy ? "Validando acesso…" : "Entrar como " + role}
             </button>
           </form>
-          {referenceInfo?.demo_credentials && <details className="demo-access">
-            <summary>
-              <KeyRound size={17} />
-              Contas de demonstração
-              <ChevronDown size={17} />
-            </summary>
-            <div>
-              <p>Use a conta do perfil selecionado.</p>
-              <code>{role.toLowerCase()}@skysync.demo</code>
-              <p>
-                Senha <code>SkySync@2026</code>
-              </p>
-              <button
-                className="btn subtle small"
-                onClick={() => {
-                  em(role.toLowerCase() + "@skysync.demo");
-                  pw("SkySync@2026");
-                  err("");
-                }}
-              >
-                <ArrowDownToLine size={15} />
-                Preencher credenciais
-              </button>
-            </div>
-          </details>}
+          {referenceInfo?.demo_credentials && (
+            <details className="demo-access">
+              <summary>
+                <KeyRound size={17} />
+                Contas de demonstração
+                <ChevronDown size={17} />
+              </summary>
+              <div>
+                <p>Use a conta do perfil selecionado.</p>
+                <code>{role.toLowerCase()}@skysync.demo</code>
+                <p>
+                  Senha <code>SkySync@2026</code>
+                </p>
+                <button
+                  className="btn subtle small"
+                  onClick={() => {
+                    em(role.toLowerCase() + "@skysync.demo");
+                    pw("SkySync@2026");
+                    err("");
+                  }}
+                >
+                  <ArrowDownToLine size={15} />
+                  Preencher credenciais
+                </button>
+              </div>
+            </details>
+          )}
           <details className="mobile-map">
             <summary>
               <Compass size={16} />
               Mapa da malha brasileira
             </summary>
-            <img
-              src="/malha-brasileira.svg"
-              alt="Malha nacional da demonstração com 14 aeroportos nas cinco regiões"
-            />
-            <p>
-              {commercial} locais de asa fixa observados em 2025 · 14 na escala
-              fictícia
-            </p>
+            {referenceInfo && (
+              <>
+                <WeekMap info={referenceInfo} />
+                <p>
+                  {referenceInfo.airports.length} aeroportos ·{" "}
+                  {fmt(referenceInfo.counts.REALIZADO)} etapas realizadas ·{" "}
+                  {period}
+                </p>
+              </>
+            )}
           </details>
         </section>
       </main>
@@ -256,7 +268,7 @@ export function Login({
         <span>
           <Activity size={15} /> SkySync · Planejamento de tripulações
         </span>
-        <span>Horário de Manaus · UTC−4</span>
+        <span>Horários dos voos · Brasília</span>
       </footer>
     </div>
   );

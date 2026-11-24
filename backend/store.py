@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 
 from .coverage import extend_airports, install_reference
 from .domain import RULES, seed
+from . import vra
 
 
 @contextmanager
@@ -54,6 +55,7 @@ def init():
         """)
         con.execute("SELECT pg_advisory_xact_lock(1774)")
         install_reference(con)
+        vra.install(con)
         for table in ("auditlog", "versions"):
             con.execute(
                 f"CREATE OR REPLACE TRIGGER immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON {table} FOR EACH STATEMENT EXECUTE FUNCTION protect_log()"

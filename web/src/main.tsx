@@ -2,11 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Activity,
-  AlarmClock,
   CalendarDays,
-  CheckCheck,
   ChevronRight,
-  CircleAlert,
   ClipboardList,
   Database,
   GitBranch,
@@ -16,13 +13,11 @@ import {
   Plane,
   RadioTower,
   ShieldCheck,
-  UsersRound,
   Waypoints,
 } from "lucide-react";
 import {
   api,
   Brand,
-  Demo,
   Feedback,
   message,
   Theme,
@@ -30,7 +25,7 @@ import {
   type Rec,
 } from "./shared";
 import { Login } from "./login";
-import { Commercial } from "./coverage";
+import { Airports, Flights, Network, Overview, period } from "./history";
 import { MapPin } from "lucide-react";
 import { Published, Records } from "./catalog";
 import { Audit, Events, Planning } from "./operations";
@@ -39,11 +34,11 @@ import "./style.css";
 const pages = [
   { id: "painel", name: "Painel operacional", icon: LayoutDashboard },
   { id: "malha", name: "Malha aérea", icon: Waypoints },
-  { id: "cobertura", name: "Cobertura comercial", icon: MapPin },
+  { id: "cobertura", name: "Aeroportos", icon: MapPin },
   { id: "voos", name: "Voos", icon: Plane },
-  { id: "escalas", name: "Escalas publicadas", icon: CalendarDays },
+  { id: "escalas", name: "Escalas do TCC", icon: CalendarDays },
   { id: "disrupcoes", name: "Disrupções", icon: RadioTower },
-  { id: "cadastros", name: "Cadastros", icon: Database, private: true },
+  { id: "cadastros", name: "Cadastros do TCC", icon: Database, private: true },
   {
     id: "replanejamento",
     name: "Replanejamento",
@@ -58,249 +53,6 @@ const pages = [
   },
   { id: "auditoria", name: "Auditoria", icon: ClipboardList, private: true },
 ];
-function Net({ d }: { d: Rec }) {
-  const pts: Record<string, number[]> = {};
-  d.airports.forEach((a: Rec) => {
-    if (Number.isFinite(a.lat) && Number.isFinite(a.lon))
-      pts[a.id] = [722 + 8.2 * a.lon, 50 - 7.8 * a.lat];
-  });
-  const offsets: Record<string, number[]> = {
-    BVB: [-15, -5],
-    MAO: [-12, 16],
-    STM: [0, -12],
-    BEL: [0, -14],
-    SLZ: [11, -5],
-    FOR: [13, 3],
-    REC: [13, 8],
-    PVH: [-11, 6],
-    CGB: [-12, 7],
-    BSB: [-10, 14],
-    CNF: [13, 6],
-    GRU: [14, 5],
-    CWB: [-12, 7],
-    POA: [-10, 15],
-  };
-  return (
-    <svg
-      className="route-map"
-      viewBox="0 0 560 330"
-      role="img"
-      aria-label="Mapa do Brasil com locais de operação comercial em 2025 e rotas da semana fictícia. Consulte os registros em Cobertura comercial e os trechos na tabela de voos."
-    >
-      <defs>
-        <pattern id="dots" width="15" height="15" patternUnits="userSpaceOnUse">
-          <circle cx="2" cy="2" r="1" fill="#294658" />
-        </pattern>
-        {["normal", "affected"].map((key) => (
-          <marker
-            key={key}
-            id={"arrow-" + key}
-            viewBox="0 0 6 6"
-            refX="5"
-            refY="3"
-            markerWidth="5"
-            markerHeight="5"
-            orient="auto"
-          >
-            <path
-              d="M0 0 6 3 0 6"
-              fill={key === "affected" ? "#ffcf79" : "#7ce5d2"}
-            />
-          </marker>
-        ))}
-      </defs>
-      <rect width="100%" height="100%" fill="url(#dots)" />
-      <image href="/brasil-contorno.svg" x="0" y="0" width="560" height="330" />
-      <image href="/pontos-comerciais.svg" width="560" height="330" />
-      {[...d.routes]
-        .sort((a, b) => Number(a.affected) - Number(b.affected))
-        .map((r: Rec) => {
-          const a = pts[r.origin],
-            b = pts[r.dest];
-          if (!a || !b) return null;
-          const dx = b[0] - a[0],
-            dy = b[1] - a[1],
-            len = Math.max(1, Math.hypot(dx, dy)),
-            cx = (a[0] + b[0]) / 2 + dy * 0.105,
-            cy = (a[1] + b[1]) / 2 - dx * 0.105;
-          return (
-            <path
-              key={r.origin + r.dest}
-              d={`M ${a[0]} ${a[1]} Q ${cx} ${cy} ${b[0] - (5 * dx) / len} ${b[1] - (5 * dy) / len}`}
-              fill="none"
-              stroke={r.affected ? "#ffca77" : "#72cbbf"}
-              opacity={r.affected ? 1 : 0.82}
-              strokeDasharray={r.affected ? "4 2" : undefined}
-              strokeWidth={r.affected ? 2 : 1}
-              markerEnd={
-                r.affected ? "url(#arrow-affected)" : "url(#arrow-normal)"
-              }
-            >
-              <title>
-                {r.origin} → {r.dest} · {r.count} voos
-                {r.affected ? " · afetado" : ""}
-              </title>
-            </path>
-          );
-        })}
-      {d.airports
-        .filter((a: Rec) => pts[a.id])
-        .map((a: Rec) => {
-          const [x, y] = pts[a.id],
-            [dx, dy] = offsets[a.id] || [8, 8];
-          return (
-            <g key={a.id}>
-              <title>
-                {a.id} · {a.city} ({a.state}) · {a.region}
-              </title>
-              <circle
-                cx={x}
-                cy={y}
-                r="4"
-                fill="#102d3e"
-                stroke="#a3f4df"
-                strokeWidth="1.4"
-              />
-              <circle cx={x} cy={y} r="1.4" fill="#a3f4df" />
-              <text
-                x={x + dx}
-                y={y + dy}
-                textAnchor={dx < 0 ? "end" : dx > 0 ? "start" : "middle"}
-                paintOrder="stroke"
-                stroke="#102d3e"
-                strokeWidth="3"
-                fill="#f2fcfc"
-                fontSize="12.5"
-                fontWeight="bold"
-              >
-                {a.id}
-              </text>
-            </g>
-          );
-        })}
-    </svg>
-  );
-}
-function RegionList({ d }: { d: Rec }) {
-  return (
-    <div
-      className="region-list"
-      aria-label="Aeroportos da escala fictícia por região"
-    >
-      {["Norte", "Nordeste", "Centro-Oeste", "Sudeste", "Sul"].map((r) => (
-        <span key={r}>
-          {r} <b>{d.airports.filter((a: Rec) => a.region === r).length}</b>
-        </span>
-      ))}
-    </div>
-  );
-}
-
-function Overview({
-  d,
-  manager,
-  go,
-}: {
-  d: Rec;
-  manager: boolean;
-  go: (v: string) => void;
-}) {
-  return (
-    <>
-      <div className="kpi-grid">
-        {[
-          [Plane, d.stats.flights, "Voos programados"],
-          [UsersRound, d.stats.uncovered, "Voos sem cobertura"],
-          [RadioTower, d.events, "Disrupções ativas"],
-          manager
-            ? [AlarmClock, d.stats.warnings, "Alertas de jornada ou repouso"]
-            : [CalendarDays, "v" + d.version, "Escala publicada"],
-        ].map(([Icon, v, label]: any) => (
-          <div className="kpi" key={label}>
-            <span className="kpi-icon">
-              <Icon size={19} />
-            </span>
-            <strong>{v}</strong>
-            <span>{label}</span>
-          </div>
-        ))}
-      </div>
-      <div className="overview-grid">
-        <section className="net-panel">
-          <div className="net-title">
-            <span className="map-overline">
-              <Waypoints size={16} /> MALHA OPERACIONAL
-            </span>
-            <h2>Malha aérea brasileira</h2>
-            <small>
-              {d.coverage.explicit_fixed} aeroportos com serviço comercial
-              explícito e {d.coverage.inferred_fixed} com indício de táxi-aéreo
-              em 2025. A semana fictícia utiliza {d.stats.scheduled_airports}{" "}
-              aeroportos.
-            </small>
-          </div>
-          <Net d={d} />
-          <RegionList d={d} />
-          <div className="map-key">
-            <span>• Locais comerciais · 2025</span>
-            <span>━ Rotas fictícias · 2026</span>
-          </div>
-          <button className="map-link" onClick={() => go("malha")}>
-            Consultar malha <ChevronRight size={16} />
-          </button>
-        </section>
-        <div className="panel current">
-          <div className="role-icon">
-            <CalendarDays size={22} />
-          </div>
-          <div>
-            <div className="overline">ESCALA PUBLICADA</div>
-            <h2>Semana operacional</h2>
-            <p>23 a 29 de novembro de 2026</p>
-          </div>
-          <div className="version">
-            <CheckCheck size={17} /> Versão {d.version} vigente
-          </div>
-          <button className="btn subtle" onClick={() => go("escalas")}>
-            Consultar escala
-          </button>
-        </div>
-      </div>
-      <section className="panel">
-        <div className="section-row">
-          <h2>Alertas operacionais</h2>
-          <button className="linkbtn" onClick={() => go("disrupcoes")}>
-            {manager ? "Gerenciar disrupções" : "Consultar alertas"}
-          </button>
-        </div>
-        {d.alerts.length ? (
-          d.alerts.map((e: Rec, i: number) => (
-            <div key={i} className="event">
-              <CircleAlert size={18} />
-              <div>
-                <b>
-                  {e.kind} · {e.target}
-                </b>
-                <p>{e.affected.length} voos impactados</p>
-              </div>
-            </div>
-          ))
-        ) : (
-          <div className="calm">
-            <ShieldCheck size={20} />
-            Nenhuma disrupção ativa na malha.
-          </div>
-        )}
-        {d.duty_alerts?.map((a: string, i: number) => (
-          <div className="event" key={i}>
-            <AlarmClock size={18} />
-            {a}
-          </div>
-        ))}
-      </section>
-    </>
-  );
-}
 function Console({
   a,
   dark,
@@ -422,7 +174,11 @@ function Console({
             </span>
           </div>
           <div className="actionrow">
-            <Demo />
+            {["painel", "malha", "cobertura", "voos"].includes(page) ? (
+              <span className="badge">Histórico ANAC</span>
+            ) : (
+              <span className="badge">Cenário do TCC</span>
+            )}
             <Theme dark={dark} toggle={toggle} />
             <span className="profile">
               <ShieldCheck size={15} /> Perfil {a.role}
@@ -454,7 +210,9 @@ function Console({
             </div>
             <span className="date-chip">
               <CalendarDays size={15} />
-              23–29 nov 2026
+              {["painel", "malha", "cobertura", "voos"].includes(page)
+                ? period
+                : "23–29 nov 2026"}
             </span>
           </div>
           <Feedback>{err}</Feedback>
@@ -464,36 +222,10 @@ function Console({
             <p role="status">Carregando a operação…</p>
           ) : (
             <>
-              {page === "painel" && (
-                <Overview d={d} manager={manager} go={go} />
-              )}{" "}
-              {page === "malha" && (
-                <>
-                  <div className="net-panel">
-                    <div className="net-title">
-                      <h2>Conexões da malha nacional</h2>
-                      <small>Linha tracejada · trecho afetado</small>
-                    </div>
-                    <Net d={d} />
-                    <button
-                      className="map-link"
-                      onClick={() => go("cobertura")}
-                    >
-                      Filtrar a cobertura comercial <ChevronRight size={16} />
-                    </button>
-                    <RegionList d={d} />
-                    <div className="map-key">
-                      <span>• Locais comerciais · 2025</span>
-                      <span>━ Rotas fictícias · 2026</span>
-                    </div>
-                  </div>
-                  <Records {...props} />
-                </>
-              )}
-              {page === "cobertura" && (
-                <Commercial meta={d.coverage} tick={tick} />
-              )}{" "}
-              {page === "voos" && <Records {...props} />}{" "}
+              {page === "painel" && <Overview d={d} go={go} />}{" "}
+              {page === "malha" && <Network info={d.vra} />}
+              {page === "cobertura" && <Airports info={d.vra} />}
+              {page === "voos" && <Flights info={d.vra} />}
               {page === "cadastros" && (
                 <>
                   <div className="tabs" aria-label="Tipo de cadastro">
@@ -515,7 +247,14 @@ function Console({
                   <Records key={kind} kind={kind} draft {...props} />
                 </>
               )}
-              {page === "escalas" && <Published {...props} />}{" "}
+              {page === "escalas" && (
+                <>
+                  <p className="scenario-note">
+                    Exercício do TCC · tripulantes e alocações de demonstração.
+                  </p>
+                  <Published {...props} />
+                </>
+              )}{" "}
               {page === "disrupcoes" && (
                 <Events dash={d} manager={manager} refresh={refresh} go={go} />
               )}{" "}

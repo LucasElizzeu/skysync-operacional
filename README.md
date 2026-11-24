@@ -1,6 +1,14 @@
 # SkySync
 
-Demonstração de replanejamento de tripulações para o TCC. A semana fictícia de **23 a 29 de novembro de 2026** contém **259 voos, 192 tripulantes e 14 aeroportos nas cinco regiões**. O módulo **Cobertura comercial** usa dados oficiais de **2025** e inclui locais sem voos programados na demonstração.
+O painel, o mapa e a consulta de voos apresentam o histórico oficial da ANAC de **21 a 27 de setembro de 2026**. O exercício de replanejamento do TCC utiliza uma escala independente de **23 a 29 de novembro de 2026**, com 259 voos e 192 tripulantes de demonstração em 14 aeroportos.
+
+## Histórico semanal da ANAC
+
+O TXT fornecido em 13/10/2026 define os 97 aeroportos do cadastro. O cruzamento por IATA e UF identificou 96 códigos ICAO. O cadastro preserva LAZ (Bom Jesus da Lapa) com a correspondência em revisão. Consulte **Aeroportos** para pesquisar cidades, UFs e códigos. O mapa mostra os aeroportos com coordenadas confirmadas e permite selecionar suas ligações em **Malha aérea**.
+
+A extração inclui 16.291 etapas da base mensal Voo Regular Ativo com as duas pontas identificadas no cadastro. A seleção usa o dia da partida prevista, substituído pelo da partida realizada quando a previsão está ausente. O painel distingue 15.615 etapas realizadas, 676 canceladas e 89 aeroportos com chegadas ou partidas realizadas. Os horários da base seguem Brasília. O histórico conserva os campos vazios e os códigos de situação, autorização e tipo da linha da fonte. A página **Voos** permite filtrar por dia, aeroporto, empresa, número e situação. [VRA de setembro de 2026](https://sistemas.anac.gov.br/dadosabertos/Voos%20e%20opera%C3%A7%C3%B5es%20a%C3%A9reas/Voo%20Regular%20Ativo%20(VRA)/2026/09%20-%20Setembro/VRA_20269.csv) · [Dicionário da ANAC](https://www.anac.gov.br/acesso-a-informacao/dados-abertos/areas-de-atuacao/voos-e-operacoes-aereas/voo-regular-ativo-vra/62-voo-regular-ativo-vra)
+
+Para reproduzir o recorte, execute `python data/importar_semana.py aeroportos_voos_regulares_brasil.txt VRA_20269.csv`. A aplicação instala o pacote `backend/semana_vra.json.gz` no PostgreSQL em uma transação e verifica os totais por situação. Os hashes SHA-256 dos dois insumos estão em `/api/vra/info`. As versões de escala, o fechamento de Manaus e a auditoria do TCC usam suas próprias tabelas.
 
 ## Acesso na nuvem pelo Render
 
@@ -52,18 +60,18 @@ Selecione o perfil e abra **Contas de demonstração → Preencher credenciais**
 2. Confira seis trechos com impacto direto e três afetados por conexão. O voo **SS1000** liga Manaus a Belém. O atraso na chegada da equipe afeta o **SS1001**, de Belém, no Pará, a São Luís, no Maranhão. Confirme o registro.
 3. Em **Replanejamento**, solicite o recálculo. Consulte os horários anteriores e propostos, a cobertura, os tripulantes realocados, as folgas, a variação individual de horas e a necessidade de reposicionamento. A execução de referência mantém os 259 voos cobertos e realoca 16 tripulantes.
 4. Revise os valores em **Conformidade por regra**. Para demonstrar o bloqueio, anote as matrículas de um voo da proposta, abra **Ajustar tripulação**, retire um tripulante e justifique. A revalidação identifica a composição insuficiente. Restaure a equipe para prosseguir.
-5. Selecione **Publicar escala**, leia o resumo do impacto, registre a justificativa e clique em **Confirmar e publicar**. Saia e entre como Leitor. Em **Escalas publicadas**, busque **SS1000** e compare a versão vigente com a anterior. A partida proposta é às **10h30**.
+5. Selecione **Publicar escala**, leia o resumo do impacto, registre a justificativa e clique em **Confirmar e publicar**. Saia e entre como Leitor. Em **Escalas do TCC**, busque **SS1000** e compare a versão vigente com a anterior. A partida proposta é às **10h30**.
 6. Como Gestor, use **PDF** ou **CSV** nas telas de escalas, conformidade e auditoria. A auditoria registra os eventos, os parâmetros, a versão das regras e a decisão humana.
 
 Uma proposta rejeitada continua no histórico. O Gestor pode retirar uma disrupção pendente do cenário com justificativa. A mudança de entradas torna as propostas anteriores desatualizadas para publicação.
 
-## Cobertura comercial brasileira
+## Referência histórica de cobertura comercial em 2025
 
 O cruzamento identificou **1.114 locais** com evidência de serviço comercial ou indício de táxi-aéreo, nas 27 UFs. Entre os **833 aeroportos e aeródromos de asa fixa**, 414 têm evidência comercial direta e 419 aparecem somente pelo cruzamento do serviço N com o registro TPX da aeronave. O total de locais inclui ainda 281 helipontos ou helideques e 0 instalações de tipo a confirmar. A escala fictícia utiliza 14 aeroportos.
 
 O RIMA teve 60 aeroportos informantes no ano. A consolidação separou 61 indicativos pendentes de confirmação cadastral ou nacional, além de 10 valores domésticos inválidos ou genéricos. A tabela inclui 142 locais sem coordenadas confirmadas. O processamento preservou à parte 12.751 registros de movimentos N sem corroboração de táxi-aéreo.
 
-O motor da demonstração trabalha com a programação fictícia da semana. O painel comercial consulta o ano-calendário da base oficial. Selecione **Cobertura comercial** para filtrar por região, UF, tipo de instalação, serviço e presença na escala. Os filtros afetam o mapa e a tabela paginada. **Evidências** apresenta as bases associadas ao local, os identificadores e os volumes disponíveis. As coordenadas ausentes são sinalizadas na tabela e no resumo do mapa.
+O acervo anual de 2025 sustenta o cruzamento cadastral por IATA e UF. As consultas históricas de compatibilidade continuam disponíveis em `/api/coverage`.
 
 As etapas básicas da ANAC registraram **959.037 etapas com pelo menos uma ponta no Brasil e 176 aeroportos brasileiros** nas competências de 2025. A classificação por grupo distingue regular e não regular. O grupo não regular pode incluir fretamentos. O RIMA complementa a pesquisa com códigos específicos de fretamento, carga e movimentos reportados nas duas pontas. Os extratos mantêm os contadores por fonte, pois uma etapa pode aparecer em mais de um informe. [Dados Estatísticos da ANAC](https://www.anac.gov.br/acesso-a-informacao/dados-abertos/areas-de-atuacao/voos-e-operacoes-aereas/dados-estatisticos-do-transporte-aereo/48-dados-estatisticos-do-transporte-aereo) · [Metadados do RIMA](https://www.gov.br/anac/pt-br/acesso-a-informacao/dados-abertos/areas-de-atuacao/operador-aeroportuario/dados-de-movimentacao-aeroportuaria/metadados-operador-aeroportuario-dados-de-movimentacao-aeroportuaria)
 
@@ -84,7 +92,7 @@ O recorte acadêmico usa tripulação simples, jatos domésticos, operação diu
 
 ## Importações
 
-Em **Cadastros → Importar**, escolha aeroportos, voos, tripulantes ou escalas, selecione CSV ou JSON e use **Usar exemplo** para ver o formato. Arquivos CSV usam vírgula como separador e cabeçalho na primeira linha. Listas e objetos em campos CSV usam JSON, com o escape padrão de aspas de CSV. JSON usa uma lista de objetos.
+Em **Cadastros do TCC → Importar**, escolha aeroportos, voos, tripulantes ou escalas, selecione CSV ou JSON e use **Usar exemplo** para ver o formato. Arquivos CSV usam vírgula como separador e cabeçalho na primeira linha. Listas e objetos em campos CSV usam JSON, com o escape padrão de aspas de CSV. JSON usa uma lista de objetos.
 
 A prévia exibe até cinco registros válidos e informa a linha e o motivo de cada rejeição. A confirmação aplica o lote completo ao cenário de trabalho. Uma nova publicação exige revisão. No intercâmbio, horários de voos usam minutos desde **23/11/2026 às 00h00 em Manaus**. No formulário de edição, o mesmo valor é selecionado por dia e horário.
 
@@ -104,9 +112,9 @@ A memória é a maior RSS amostrada no processo durante o cálculo. A energia re
 
 ## Verificação e desenvolvimento
 
-Os 26 testes de regras, malha, cobertura e API passaram com PostgreSQL. Os casos incluem troca indevida de perfil, escrita recusada ao Leitor, proteção dos dados individuais, exportações, ajuste inválido, timeout, proposta desatualizada e falha de auditoria que força a reversão integral da publicação.
+Os 27 testes de regras, malha, cobertura, semana da ANAC e API passaram com PostgreSQL. Os casos incluem troca indevida de perfil, escrita recusada ao Leitor, proteção dos dados individuais, exportações, ajuste inválido, timeout, proposta desatualizada e falha de auditoria que força a reversão integral da publicação.
 
-O fluxo do fechamento foi percorrido no Chromium com teclado e viewport de 390 × 844. O teste abriu a publicação com outra conta, pesquisou SS1000 e consultou as evidências de um aeródromo com carga. O teste de interface registrou zero erros JavaScript e zero violações detectadas por axe-core nas sete combinações de tela e tema examinadas. Esse ensaio automatizado cobre parte dos critérios WCAG 2.2 AA. A avaliação com leitores de tela reais e a pesquisa de usabilidade SUS continuam abertas.
+Na versão anterior à integração VRA, o fluxo do fechamento foi percorrido no Chromium com teclado e viewport de 390 × 844. O teste abriu a publicação com outra conta, pesquisou SS1000 e consultou as evidências de um aeródromo com carga. O teste de interface registrou zero erros JavaScript e zero violações detectadas por axe-core nas sete combinações de tela e tema examinadas. Esse ensaio automatizado cobre parte dos critérios WCAG 2.2 AA. A avaliação com leitores de tela reais e a pesquisa de usabilidade SUS continuam abertas.
 
 Em dez consultas HTTP locais por rota, o maior tempo observado entre painel do Leitor, voos filtrados, versões, períodos, busca de fretamentos e pontos do mapa por UF foi de 0,629 s. A meta de consulta da documentação é de 2 s. O teste mede a resposta da API na máquina da apresentação.
 

@@ -46,6 +46,38 @@ def clients(monkeypatch):
             )
 
 
+def test_historico_vra_e_cadastro_do_txt(clients):
+    manager, reader = clients
+    from backend.store import db
+    from backend import vra
+
+    info = reader.get("/api/vra/info").json()
+    assert info["flights"] == 16291
+    assert info["counts"] == {"REALIZADO": 15615, "CANCELADO": 676}
+    assert info["start"] == "2026-09-21" and info["end"] == "2026-09-27" and len(info["days"]) == 7
+    assert len(info["airports"]) == 97 and len({a["state"] for a in info["airports"]}) == 27
+    assert info["active_airports"] == 89 and sum(r["count"] for r in info["routes"]) == 15615
+    assert sum(a["movements"] for a in info["airports"]) == 2 * 15615
+    assert next(a for a in info["airports"] if a["iata"] == "LAZ")["icao"] is None
+    assert reader.get("/api/dashboard").json()["vra"]["flights"] == 16291
+    q = {"day": "2026-09-21", "airport": "FLN", "company": "GLO", "number": "1141", "status": "REALIZADO"}
+    sample = reader.get("/api/vra/voos", params=q).json()
+    actual = next(f for f in sample["items"] if f["id"] == 372)
+    assert actual["dest"] == "GRU" and actual["actual_dep"] == "2026-09-21 11:43:00"
+    assert reader.get("/api/vra/voos", params={"status": "CANCELADO"}).json()["total"] == 676
+    assert reader.get("/api/vra/voos", params={"airport": "LAZ"}).json()["total"] == 0
+    one = reader.get("/api/vra/voos").json()
+    two = reader.get("/api/vra/voos?page=2").json()
+    assert one["total"] == two["total"] == 16291 and len(one["items"]) == 20
+    assert {r["id"] for r in one["items"]}.isdisjoint(r["id"] for r in two["items"])
+    with db() as con:
+        vra.install(con)
+        assert con.execute("SELECT count(*) n FROM vra_flights").fetchone()["n"] == 16291
+    assert manager.get("/api/list/flights").json()["total"] == 259
+    reader.post("/api/logout")
+    assert reader.get("/api/vra/voos").status_code == 401
+
+
 def closure(m):
     rev = m.get("/api/dashboard").json()["revision"]
     body = dict(

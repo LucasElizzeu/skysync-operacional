@@ -6,6 +6,7 @@ import os
 import secrets
 from collections import Counter
 from contextlib import asynccontextmanager
+from datetime import date
 from pathlib import Path
 from typing import Literal
 
@@ -23,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from . import catalog, coverage
+from . import catalog, coverage, vra
 from .domain import EPOCH, KINDS, RULES, active, compare, duties, overview, stamp
 from .optimizer import affected_legs, solve
 from .store import (
@@ -221,9 +222,25 @@ def dashboard(u=Depends(user)):
                 for (a, b), n in sorted(routes.items())
             ],
             airports=in_week,
+            vra=vra.summary(con),
             coverage=meta,
             epoch=EPOCH.isoformat(),
         )
+
+
+@app.get("/api/vra/info")
+def vra_info():
+    with db() as con:
+        return {**vra.summary(con), "demo_credentials": not public_deployment()}
+
+
+@app.get("/api/vra/voos")
+def vra_voos(day: date | None = None, airport: str = "", company: str = "", status: str = "",
+             number: str = "", page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=100),
+             u=Depends(user)):
+    with db() as con:
+        return vra.flights(con, day, airport.upper(), company.upper(), status.upper(),
+                           number.strip(), page, size)
 
 
 @app.get("/api/coverage-info")
@@ -327,6 +344,9 @@ def listing(
             "(key ILIKE %s OR concat_ws(' ',value->>'city',value->>'name',value->>'role',value->>'base',value->>'origin',value->>'dest',value->>'icao',value->>'iata',value->>'state') ILIKE %s)"
         ]
         args = [f"%{q}%", f"%{q}%"]
+        if kind == "airports" and draft:
+            conditions.append("""(value->>'icao' IN (SELECT icao FROM vra_airports)
+                              OR value->>'icao' NOT IN (SELECT icao FROM commercial_airports))""")
         if region and kind == "airports":
             conditions.append("value->>'region'=%s")
             args.append(region)
