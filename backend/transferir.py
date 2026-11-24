@@ -14,7 +14,7 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 
 
-def rows(con, query, args=()):
+def rows(con, query, args=None):
     return con.execute(query, args).fetchall()
 
 
