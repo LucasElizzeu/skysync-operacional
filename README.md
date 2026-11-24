@@ -4,11 +4,19 @@ Demonstração de replanejamento de tripulações para o TCC. A semana fictícia
 
 ## Acesso na nuvem pelo Render
 
-O arquivo `render.yaml` provisiona o serviço web Docker e um banco PostgreSQL 17 na mesma região. O Render verifica a aplicação e a conexão ao banco em `/api/health`. A comunicação externa usa HTTPS e o acesso ao PostgreSQL é interno.
+O serviço Docker roda no Render e o PostgreSQL 17 no projeto `skysync-operacional` do Neon Free, ambos em Oregon. A variável secreta `SKYSYNC_NEON_URL` no Render guarda a conexão direta ao Neon com TLS. Ao criar um novo serviço a partir do Blueprint, forneça essa variável no painel do Render. A instalação local usa `DATABASE_URL`. O endereço da publicação é [SkySync Operacional](https://skysync-operacional.onrender.com/).
 
 Entre com `gestor@skysync.demo` ou `leitor@skysync.demo`. Cada perfil tem uma senha própria gerada pelo Render. O titular do serviço pode consultá-las em **skysync-operacional → Environment**, nas variáveis `SKYSYNC_GESTOR_PASSWORD` e `SKYSYNC_LEITOR_PASSWORD`. Para trocar uma delas, defina um novo valor com pelo menos 12 caracteres e faça o deploy. A aplicação encerra as sessões daquela conta ao aplicar a troca.
 
-O Blueprint configura as duas instâncias no plano gratuito. O serviço pode levar cerca de um minuto para despertar após inatividade, e o banco gratuito expira após 30 dias. Para conservar o histórico além desse prazo, faça a migração ou o upgrade antes do vencimento. [Condições do Render Free](https://render.com/docs/free)
+O Render usa `/api/live` para verificar se o processo responde. A inicialização valida o banco e `/api/health` permite testar a conexão sob demanda. Essa configuração permite ao banco entrar em repouso durante a inatividade. O site pode levar cerca de um minuto para despertar. O Neon Free oferece 1 GB e 100 CU-h por mês por projeto, sem expiração fixa em 30 dias. [Condições do Render Free](https://render.com/docs/free) · [Condições do Neon Free](https://neon.com/pricing)
+
+O recibo da migração está no Neon, em `skysync_cutover.receipt`. A coluna `backup` contém a cópia compactada em formato custom do PostgreSQL, produzida no momento da troca. A consulta abaixo confere o arquivo e recupera as contagens daquele momento.
+
+```sql
+SELECT report->'rows' AS registros_na_migracao,
+       encode(sha256(backup), 'hex') = report->>'archive_sha256' AS backup_integro
+FROM skysync_cutover.receipt;
+```
 
 ## Executar no Windows
 

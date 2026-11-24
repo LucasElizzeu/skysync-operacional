@@ -13,7 +13,8 @@ from .domain import RULES, seed
 
 @contextmanager
 def db():
-    with connect(os.environ["DATABASE_URL"], row_factory=dict_row) as con:
+    database_url = os.getenv("SKYSYNC_NEON_URL") or os.environ["DATABASE_URL"]
+    with connect(database_url, row_factory=dict_row) as con:
         yield con
 
 

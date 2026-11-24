@@ -239,6 +239,12 @@ def health():
     return {"status": "ok"}
 
 
+@app.get("/api/live")
+def live():
+    # O startup já validou o banco. Sondas periódicas deixam o Neon repousar.
+    return {"status": "ok"}
+
+
 @app.get("/api/coverage")
 def evidence(
     q: str = Query("", max_length=100),
