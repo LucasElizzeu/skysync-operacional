@@ -389,9 +389,11 @@ export function Flights({ info }: { info: Rec }) {
     change({ ...filters, [key]: v });
     set(1);
   };
-  const { data, error } = useData<Rec>(
-    "vra/voos?" + new URLSearchParams({ ...filters, page: String(page) }),
-  );
+  const query = new URLSearchParams({ page: String(page) });
+  for (const [key, value] of Object.entries(filters)) {
+    if (value) query.set(key, value);
+  }
+  const { data, error } = useData<Rec>("vra/voos?" + query);
   return (
     <section className="panel">
       <h2>Etapas de voo · ANAC</h2>
