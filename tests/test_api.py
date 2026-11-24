@@ -1,0 +1,232 @@
+"""Usa esquema exclusivo e temporário no PostgreSQL indicado por TEST_DATABASE_URL."""
+
+import os
+import uuid
+
+import psycopg
+import pytest
+from backend.app import app
+from fastapi.testclient import TestClient
+from psycopg import sql
+from psycopg.conninfo import make_conninfo
+
+
+@pytest.fixture()
+def clients(monkeypatch):
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Defina TEST_DATABASE_URL para os testes de integração PostgreSQL.")
+    schema = "skysync_test_" + uuid.uuid4().hex
+    with psycopg.connect(url, autocommit=True) as con:
+        con.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+    monkeypatch.setenv(
+        "DATABASE_URL", make_conninfo(url, options="-c search_path=" + schema)
+    )
+    try:
+        with TestClient(app) as manager:
+            reader = TestClient(app)
+            for c, role in [(manager, "Gestor"), (reader, "Leitor")]:
+                assert (
+                    c.post(
+                        "/api/login",
+                        json=dict(
+                            role=role,
+                            email=role.lower() + "@skysync.demo",
+                            password="SkySync@2026",
+                        ),
+                    ).status_code
+                    == 200
+                )
+            yield manager, reader
+            reader.close()
+    finally:
+        with psycopg.connect(url, autocommit=True) as con:
+            con.execute(
+                sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema))
+            )
+
+
+def closure(m):
+    rev = m.get("/api/dashboard").json()["revision"]
+    body = dict(
+        kind="Fechamento de aeroporto",
+        target="MAO",
+        start=360,
+        end=630,
+        reason="Neblina em Manaus.",
+        revision=rev,
+    )
+    p = m.post("/api/events/preview", json=body)
+    assert p.status_code == 200 and len(p.json()["affected"]) > 0
+    assert any(
+        x["scope"] == "Em conexão" and x["origin"] == "BEL" and x["dest"] == "SLZ"
+        for x in p.json()["legs"]
+    )
+    assert m.post("/api/events", json=body).status_code == 200
+    run = m.post("/api/runs", json={}).json()["id"]
+    return run, m.get(f"/api/runs/{run}").json()
+
+
+def test_permissions_and_publication(clients):
+    m, r = clients
+    assert (
+        r.post(
+            "/api/login",
+            json=dict(
+                email="leitor@skysync.demo", password="SkySync@2026", role="Gestor"
+            ),
+        ).status_code
+        == 403
+    )
+    for url in [
+        "runs",
+        "list/crew",
+        "list/flights?draft=true",
+        "audit",
+        "rules",
+        "export/audit/csv",
+    ]:
+        assert r.get("/api/" + url).status_code == 403
+    assert r.post("/api/runs", json={}).status_code == 403
+    assert r.get("/api/list/flights?q=SS1000").json()["total"] == 1
+    safe = r.get("/api/list/flights").json()["items"][0]
+    assert "crew" not in safe and "rotation" not in safe
+    run, p = closure(m)
+    assert p["status"] == "Em revisão" and all(x["ok"] for x in p["report"])
+    assert m.post("/api/runs", json={}).json() == {"id": run, "reused": True}
+    original = r.get("/api/versions").json()[0]["id"]
+    route = f"/api/runs/{run}/decision"
+    flight = p["comparison"]["changes"][0]["after"]
+    prior = flight["crew"]
+    data = dict(
+        action="adjust",
+        reason="Revisão de composição.",
+        flight=flight["id"],
+        crew=[],
+        edit_number=0,
+    )
+    assert m.post(route, json=data).json()["status"] == "Bloqueada"
+    decision = dict(
+        action="publish",
+        confirmed=True,
+        reason="Alternativas revisadas.",
+        edit_number=1,
+    )
+    assert m.post(route, json=decision).status_code == 409
+    assert r.get("/api/versions").json()[0]["id"] == original
+    assert (
+        m.post(route, json=data | dict(crew=prior, edit_number=1)).json()["status"]
+        == "Em revisão"
+    )
+    assert (
+        m.post(route, json=decision | dict(edit_number=2, confirmed=False)).status_code
+        == 409
+    )
+    assert (
+        m.post(route, json=decision | dict(edit_number=2)).json()["status"]
+        == "Publicada"
+    )
+    assert m.post(route, json=decision | dict(edit_number=2)).status_code == 409
+    versions = r.get("/api/versions").json()
+    assert len(versions) == 2
+    assert (
+        r.get("/api/list/flights?q=" + flight["id"]).json()["items"][0]["dep"]
+        == flight["dep"]
+    )
+    for kind in ["scale", "audit", "report"]:
+        for fmt in ["pdf", "csv"]:
+            result = m.get(f"/api/export/{kind}/{fmt}?rid={run}")
+            assert result.status_code == 200
+            assert result.content.startswith(
+                b"%PDF" if fmt == "pdf" else bytes.fromhex("efbbbf")
+            )
+
+
+def test_import_timeout_and_stale_review(clients):
+    m, r = clients
+    run, p = closure(m)
+    assert p["status"] == "Em revisão"
+    rev = m.get("/api/dashboard").json()["revision"]
+    b = dict(
+        kind="rosters",
+        fmt="json",
+        content='[{"id":"SS1000","crew":["inexistente"]}]',
+        revision=rev,
+    )
+    assert m.post("/api/import", json=b).json()["errors"]
+    assert m.post("/api/import", json=b | {"confirm": True}).status_code == 422
+    assert m.get("/api/dashboard").json()["revision"] == rev
+    b["content"] = '[{"id":"SS1000","crew":["TR001","TR002","TR003","TR004"]}]'
+    assert m.post("/api/import", json=b | {"confirm": True}).status_code == 200
+    assert (
+        m.post(
+            f"/api/runs/{run}/decision",
+            json=dict(action="publish", confirmed=True, reason="Revisada"),
+        ).status_code
+        == 409
+    )
+    timed = m.post("/api/runs", json={"seconds": 0.00001}).json()["id"]
+    timed = m.get(f"/api/runs/{timed}").json()
+    assert timed["status"] == "Sem solução" and timed["error"]
+    assert len(r.get("/api/versions").json()) == 1
+
+
+def test_rollback_if_audit_fails(clients, monkeypatch):
+    import importlib
+
+    module = importlib.import_module("backend.app")
+    m, r = clients
+    rid, proposal = closure(m)
+    assert proposal["status"] == "Em revisão"
+    before = r.get("/api/versions").json()
+    original = module.audit
+
+    def fail_on_publish(con, actor, event, *args, **kwargs):
+        if event == "Publicação confirmada":
+            raise RuntimeError("Falha controlada no teste de atomicidade.")
+        return original(con, actor, event, *args, **kwargs)
+
+    monkeypatch.setattr(module, "audit", fail_on_publish)
+    with pytest.raises(RuntimeError):
+        m.post(
+            f"/api/runs/{rid}/decision",
+            json=dict(
+                action="publish", confirmed=True, reason="Conferência da transação."
+            ),
+        )
+    assert r.get("/api/versions").json() == before
+    assert m.get("/api/dashboard").json()["events"] == 1
+    assert m.get(f"/api/runs/{rid}").json()["status"] == "Em revisão"
+
+
+def test_commercial_filters_and_viewer(clients):
+    _, c = clients
+    summary = c.get("/api/coverage-info").json()
+    assert summary["total"] > summary["fixed_wing"] > 14
+    all_rows = c.get("/api/coverage").json()
+    assert all_rows["total"] == summary["total"] and len(all_rows["items"]) == 12
+    simulated = c.get(
+        "/api/coverage", params={"service": "scheduled", "size": 100}
+    ).json()
+    assert simulated["total"] == 14
+    for service in ("charter", "cargo", "taxi", "nonregular", "cargo_only"):
+        data = c.get("/api/coverage", params={"service": service}).json()
+        assert data["total"] == summary["tag_counts"][service]
+        assert all(service in row["tags"] for row in data["items"])
+    nordeste = c.get(
+        "/api/coverage",
+        params={"region": "Nordeste", "uf": "MA", "facility": "Asa fixa"},
+    ).json()
+    assert nordeste["total"] > 0
+    assert all(
+        r["state"] == "MA" and r["facility"] == "Asa fixa" for r in nordeste["items"]
+    )
+    map_data = c.get("/api/coverage", params={"map_only": True}).json()
+    assert (
+        map_data["total"]
+        == len(map_data["points"]) + map_data["unmapped"]
+        == summary["total"]
+    )
+    assert (
+        c.get("/api/coverage", params={"q": "SBEG"}).json()["items"][0]["iata"] == "MAO"
+    )

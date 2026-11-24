@@ -1,0 +1,26 @@
+services:
+  db:
+    image: postgres:17.6-bookworm
+    environment:
+      POSTGRES_USER: skysync
+      POSTGRES_PASSWORD: ${SKYSYNC_DB_PASSWORD:-skysync-demonstracao-local}
+      POSTGRES_DB: skysync
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U skysync -d skysync"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  app:
+    build: .
+    ports:
+      - "127.0.0.1:${SKYSYNC_PORT:-8784}:8000"
+    environment:
+      DATABASE_URL: postgresql://skysync:${SKYSYNC_DB_PASSWORD:-skysync-demonstracao-local}@db:5432/skysync
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  postgres_data:
+

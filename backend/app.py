@@ -1,0 +1,927 @@
+import hashlib
+import hmac
+import json
+import logging
+import os
+import secrets
+from collections import Counter
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Literal
+
+from fastapi import (
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+)
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, Field
+
+from . import catalog, coverage
+from .domain import EPOCH, KINDS, RULES, active, compare, duties, overview, stamp
+from .optimizer import affected_legs, solve
+from .store import (
+    audit,
+    db,
+    init,
+    password_hash,
+    pending,
+    published,
+    public_deployment,
+    state,
+    visible_flight,
+)
+from .validator import validate
+
+
+@asynccontextmanager
+async def lifespan(app):
+    init()
+    yield
+
+
+app = FastAPI(
+    title="SkySync", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
+)
+log = logging.getLogger("skysync")
+
+
+@app.middleware("http")
+async def headers(req, call_next):
+    if (
+        req.method not in ("GET", "HEAD", "OPTIONS")
+        and req.headers.get("sec-fetch-site") == "cross-site"
+    ):
+        return JSONResponse({"detail": "Origem não autorizada."}, 403)
+    res = await call_next(req)
+    res.headers["X-Content-Type-Options"] = "nosniff"
+    res.headers["X-Frame-Options"] = "DENY"
+    if req.url.path.startswith("/api/"):
+        res.headers["Cache-Control"] = "no-store"
+    return res
+
+
+def reject(msg, status=422):
+    raise HTTPException(status, msg)
+
+
+def token_hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def user(req: Request):
+    with db() as con:
+        account = con.execute(
+            "SELECT a.email,a.role FROM sessions s JOIN accounts a USING(email) WHERE s.token=%s AND s.expires>now()",
+            (token_hash(req.cookies.get("skysync", "")),),
+        ).fetchone()
+        if not account:
+            reject("Entre novamente para continuar.", 401)
+        return account
+
+
+def manager(u=Depends(user)):
+    if u["role"] != "Gestor":
+        reject("Acesso restrito ao perfil Gestor.", 403)
+    return u
+
+
+class Login(BaseModel):
+    email: str = Field(max_length=180)
+    password: str = Field(max_length=256)
+    role: Literal["Gestor", "Leitor"]
+
+
+@app.post("/api/login")
+def login(b: Login, res: Response):
+    with db() as con:
+        a = con.execute(
+            "SELECT * FROM accounts WHERE email=%s", (b.email.strip().lower(),)
+        ).fetchone()
+        digest = password_hash(b.password, a["salt"] if a else "00" * 16)
+        if not a or not hmac.compare_digest(digest, a["digest"]):
+            reject(
+                "E-mail ou senha incorretos. Confira os dados e tente novamente.", 401
+            )
+        if b.role != a["role"]:
+            reject(
+                f"Esta conta tem perfil {a['role']}. Selecione Acesso {a['role']} para entrar.",
+                403,
+            )
+        token = secrets.token_urlsafe(32)
+        con.execute("DELETE FROM sessions WHERE expires<=now()")
+        con.execute(
+            "INSERT INTO sessions VALUES(%s,%s,now()+interval '8 hours')",
+            (token_hash(token), a["email"]),
+        )
+        res.set_cookie(
+            "skysync",
+            token,
+            httponly=True,
+            samesite="strict",
+            secure=os.getenv("COOKIE_SECURE") == "1",
+            max_age=28800,
+        )
+        return dict(email=a["email"], role=a["role"])
+
+
+@app.get("/api/me")
+def me(u=Depends(user)):
+    return u
+
+
+@app.post("/api/logout")
+def logout(req: Request, res: Response):
+    with db() as con:
+        con.execute(
+            "DELETE FROM sessions WHERE token=%s",
+            (token_hash(req.cookies.get("skysync", "")),),
+        )
+    res.delete_cookie("skysync")
+    return {"ok": True}
+
+
+@app.get("/api/dashboard")
+def dashboard(u=Depends(user)):
+    with db() as con:
+        s = state(con)
+        data = published(con, s["version"])
+        events = pending(con)
+        stats = overview(data)
+        impacts = {e["event_id"]: affected_legs(data, e) for e in events}
+        impacted = {leg["id"] for legs in impacts.values() for leg in legs}
+        scheduled = coverage.scheduled_ports(data)
+        in_week = [a for a in data["airports"].values() if a["icao"] in scheduled]
+        stats["regions"] = len({p["region"] for p in in_week})
+        stats["scheduled_airports"] = len(in_week)
+        meta = coverage.reference()["metadata"]
+        if u["role"] == "Gestor":
+            calculated = validate(data)
+            warnings = [
+                d
+                for r in calculated
+                if not r["ok"] and r["key"] in ("rest", "work", "duty")
+                for d in r["details"]
+            ]
+            for c in data["crew"].values():
+                previous_end = None
+                for seq in duties(active(data["flights"]), c["id"]).values():
+                    span = (
+                        seq[-1]["arr"]
+                        - seq[0]["dep"]
+                        + RULES["report_minutes"]
+                        + RULES["release_minutes"]
+                    )
+                    if (
+                        RULES["max_duty_minutes"]
+                        * RULES["operational"]["near_duty_ratio"]
+                        <= span
+                        <= RULES["max_duty_minutes"]
+                    ):
+                        warnings.append(f"{c['id']} · {span} minutos de jornada")
+                    if previous_end is not None:
+                        rest = seq[0]["dep"] - RULES["report_minutes"] - previous_end
+                        if (
+                            RULES["min_rest_minutes"]
+                            <= rest
+                            <= RULES["min_rest_minutes"]
+                            + RULES["operational"]["near_rest_minutes"]
+                        ):
+                            warnings.append(
+                                f"{c['id']} · repouso de {rest} min antes do voo {seq[0]['id']}"
+                            )
+                    previous_end = seq[-1]["arr"] + RULES["release_minutes"]
+            stats["warnings"] = len(warnings)
+        else:
+            stats.pop("crew")
+        routes = Counter((f["origin"], f["dest"]) for f in active(data["flights"]))
+        return dict(
+            stats=stats,
+            version=s["version"],
+            revision=s["revision"],
+            events=len(events),
+            duty_alerts=warnings if u["role"] == "Gestor" else [],
+            alerts=[public_event(e, u, impacts[e["event_id"]]) for e in events],
+            routes=[
+                dict(
+                    origin=a,
+                    dest=b,
+                    count=n,
+                    affected=any(
+                        k in impacted and f["origin"] == a and f["dest"] == b
+                        for k, f in data["flights"].items()
+                    ),
+                )
+                for (a, b), n in sorted(routes.items())
+            ],
+            airports=in_week,
+            coverage=meta,
+            epoch=EPOCH.isoformat(),
+        )
+
+
+@app.get("/api/coverage-info")
+def coverage_info():
+    return {**coverage.reference()["metadata"], "demo_credentials": not public_deployment()}
+
+
+@app.get("/api/health")
+def health():
+    with db() as con:
+        if not con.execute("SELECT 1 FROM workspace WHERE id=1").fetchone():
+            reject("Inicialização pendente.", 503)
+    return {"status": "ok"}
+
+
+@app.get("/api/coverage")
+def evidence(
+    q: str = Query("", max_length=100),
+    region: str = "",
+    uf: str = "",
+    service: str = "",
+    facility: str = "",
+    page: int = Query(1, ge=1),
+    size: int = Query(12, ge=1, le=100),
+    map_only: bool = False,
+    u=Depends(user),
+):
+    if service and service not in coverage.FILTERS:
+        reject("Filtro de serviço desconhecido.")
+    with db() as con:
+        v = con.execute("SELECT version FROM workspace WHERE id=1").fetchone()[
+            "version"
+        ]
+        return coverage.selection(
+            con,
+            published(con, v),
+            q,
+            region,
+            uf,
+            service,
+            facility,
+            page,
+            size,
+            map_only,
+        )
+
+
+def public_event(e, u, legs):
+    ids = [leg["id"] for leg in legs]
+    if u["role"] == "Gestor":
+        return e | {"affected": ids, "legs": legs}
+    return dict(
+        kind=e["kind"],
+        target="Equipe operacional" if e["kind"] == KINDS[4] else e["target"],
+        start=e["start"],
+        end=e["end"],
+        affected=ids,
+        legs=legs,
+    )
+
+
+@app.get("/api/list/{kind}")
+def listing(
+    kind: Literal["flights", "airports", "crew"],
+    q: str = Query("", max_length=100),
+    airport: str = "",
+    region: str = "",
+    day: int = -1,
+    situation: str = "",
+    page: int = Query(1, ge=1),
+    size: int = Query(12, ge=1, le=100),
+    draft: bool = False,
+    version: int = 0,
+    u=Depends(user),
+):
+    if (kind == "crew" or draft) and u["role"] != "Gestor":
+        reject("Acesso restrito ao perfil Gestor.", 403)
+    with db() as con:
+        s = state(con)
+        ver = version or s["version"]
+        source = "workspace" if draft else "versions"
+        rowid = 1 if draft else ver
+        rows = con.execute(
+            f"SELECT data FROM {source} WHERE id=%s", (rowid,)
+        ).fetchone()
+        if not rows:
+            reject("Versão inexistente.", 404)
+        data = rows["data"]
+        ids = (
+            sorted({leg["id"] for e in pending(con) for leg in affected_legs(data, e)})
+            if ver == s["version"]
+            else []
+        )
+        conditions = [
+            "(key ILIKE %s OR concat_ws(' ',value->>'city',value->>'name',value->>'role',value->>'base',value->>'origin',value->>'dest',value->>'icao',value->>'iata',value->>'state') ILIKE %s)"
+        ]
+        args = [f"%{q}%", f"%{q}%"]
+        if region and kind == "airports":
+            conditions.append("value->>'region'=%s")
+            args.append(region)
+        if kind == "flights":
+            if region:
+                ports = [
+                    p["id"] for p in data["airports"].values() if p["region"] == region
+                ]
+                conditions.append(
+                    "(value->>'origin'=ANY(%s) OR value->>'dest'=ANY(%s))"
+                )
+                args.extend([ports, ports])
+            if airport:
+                airport = catalog.port_code(data["airports"], airport)
+                conditions.append("(%s IN (value->>'origin',value->>'dest'))")
+                args.append(airport)
+            if day >= 0:
+                conditions.append("(value->>'dep')::int / 1440 = %s")
+                args.append(day)
+            if situation == "Afetado":
+                conditions.append("key = ANY(%s)")
+                args.append(ids)
+            elif situation == "Cancelado":
+                conditions.append("(value->>'cancelled')::boolean")
+            elif situation == "Programado":
+                conditions.append(
+                    "NOT (value->>'cancelled')::boolean AND NOT(key = ANY(%s))"
+                )
+                args.append(ids)
+        fromsql = (
+            f" FROM {source}, jsonb_each(data->%s) WHERE id=%s AND "
+            + " AND ".join(conditions)
+        )
+        args = [kind, rowid] + args
+        total = con.execute("SELECT count(*) AS n" + fromsql, args).fetchone()["n"]
+        order = "(value->>'dep')::int,key" if kind == "flights" else "key"
+        items = [
+            r["value"]
+            for r in con.execute(
+                "SELECT value" + fromsql + f" ORDER BY {order} LIMIT %s OFFSET %s",
+                args + [size, (page - 1) * size],
+            )
+        ]
+        if kind == "flights":
+            items = [
+                (visible_flight(f) if u["role"] == "Leitor" else f)
+                | {"affected": f["id"] in ids}
+                for f in items
+            ]
+        return dict(
+            items=items,
+            total=total,
+            page=page,
+            size=size,
+            version=ver,
+            revision=s["revision"],
+        )
+
+
+@app.get("/api/versions")
+def versions(u=Depends(user)):
+    with db() as con:
+        return list(con.execute("SELECT id,created FROM versions ORDER BY id DESC"))
+
+
+@app.get("/api/duties/{cid}")
+def roster(cid: str, version: int = 0, u=Depends(manager)):
+    with db() as con:
+        v = version or state(con)["version"]
+        row = con.execute("SELECT data FROM versions WHERE id=%s", (v,)).fetchone()
+        if not row or cid not in row["data"]["crew"]:
+            reject("Tripulante ou versão inexistente.", 404)
+        data = row["data"]
+        seqs = duties(active(data["flights"]), cid)
+        records = []
+        for seq in seqs.values():
+            a = seq[0]["dep"] - RULES["report_minutes"]
+            b = seq[-1]["arr"] + RULES["release_minutes"]
+            records.extend(
+                [
+                    dict(kind="Serviço", start=a, end=b, legs=[f["id"] for f in seq]),
+                    dict(
+                        kind="Repouso",
+                        start=b,
+                        end=b + RULES["min_rest_minutes"],
+                        legs=[],
+                    ),
+                ]
+            )
+        for d in data["crew"][cid]["days_off"]:
+            start = d * 1440 + RULES["operational"]["day_off_start_minutes"]
+            records.append(
+                dict(
+                    kind="Folga",
+                    start=start,
+                    end=start + RULES["min_day_off_minutes"],
+                    legs=[],
+                )
+            )
+        return sorted(records, key=lambda r: r["start"])
+
+
+@app.get("/api/periods")
+def public_periods(version: int = 0, u=Depends(user)):
+    with db() as con:
+        v = version or state(con)["version"]
+        row = con.execute("SELECT data FROM versions WHERE id=%s", (v,)).fetchone()
+        if not row:
+            reject("Versão inexistente.", 404)
+        data = row["data"]
+        counts = Counter()
+        flights = active(data["flights"])
+        for cid, c in data["crew"].items():
+            for seq in duties(flights, cid).values():
+                begin = seq[0]["dep"] - RULES["report_minutes"]
+                end = seq[-1]["arr"] + RULES["release_minutes"]
+                counts["Serviço", begin, end] += 1
+                counts["Repouso", end, end + RULES["min_rest_minutes"]] += 1
+            for day in c["days_off"]:
+                begin = day * 1440 + RULES["operational"]["day_off_start_minutes"]
+                counts["Folga", begin, begin + RULES["min_day_off_minutes"]] += 1
+        return [
+            dict(kind=k, start=a, end=b, count=n)
+            for (k, a, b), n in sorted(counts.items(), key=lambda pair: pair[0][1])
+        ]
+
+
+class Change(BaseModel):
+    revision: int
+    record: dict
+
+
+def fresh(s, rev):
+    if s["revision"] != rev:
+        reject("Os dados mudaram. Atualize o painel e reveja a operação.", 409)
+
+
+@app.post("/api/catalog/{kind}")
+def edit(
+    kind: Literal["airports", "flights", "crew", "rosters"],
+    b: Change,
+    u=Depends(manager),
+):
+    with db() as con:
+        s = state(con, True)
+        fresh(s, b.revision)
+        try:
+            obj = catalog.parse(kind, b.record, s["data"])
+        except (TypeError, ValueError) as e:
+            reject(str(e))
+        catalog.apply(kind, obj, s["data"])
+        con.execute(
+            "UPDATE workspace SET data=%s,revision=revision+1 WHERE id=1",
+            (Jsonb(s["data"]),),
+        )
+        audit(
+            con,
+            u["email"],
+            "Cadastro atualizado",
+            "Alteração preparada no cenário de trabalho.",
+            {"tipo": kind, "id": obj["id"]},
+        )
+        return {"ok": True}
+
+
+class Import(BaseModel):
+    kind: Literal["airports", "flights", "crew", "rosters"]
+    fmt: Literal["csv", "json"]
+    content: str = Field(max_length=2000000)
+    confirm: bool = False
+    revision: int
+
+
+@app.post("/api/import")
+def load_records(b: Import, u=Depends(manager)):
+    with db() as con:
+        s = state(con, b.confirm)
+        fresh(s, b.revision)
+        try:
+            good, errors = catalog.import_rows(b.kind, b.fmt, b.content, s["data"])
+        except ValueError as e:
+            reject(str(e))
+        if b.confirm:
+            if errors:
+                reject("Corrija as rejeições antes de importar.")
+            con.execute(
+                "UPDATE workspace SET data=%s,revision=revision+1 WHERE id=1",
+                (Jsonb(s["data"]),),
+            )
+            audit(
+                con,
+                u["email"],
+                "Importação confirmada",
+                f"{len(good)} registros preparados.",
+                {"tipo": b.kind},
+            )
+        return dict(
+            count=len(good), preview=good[:5], errors=errors, confirmed=b.confirm
+        )
+
+
+class Event(BaseModel):
+    kind: Literal[
+        "Fechamento de aeroporto",
+        "Atraso",
+        "Cancelamento",
+        "Troca de aeronave",
+        "Indisponibilidade de tripulante",
+    ]
+    target: str = Field(max_length=30)
+    start: int = Field(ge=0, lt=10080)
+    end: int = Field(gt=0, le=10080)
+    delay: int = Field(default=60, ge=1, le=720)
+    aircraft: Literal["E190", "A320"] = "A320"
+    reason: str = Field(min_length=3, max_length=500)
+    revision: int
+
+
+@app.post("/api/events/preview")
+@app.post("/api/events")
+def create_event(b: Event, req: Request, u=Depends(manager)):
+    save = req.url.path.endswith("/events")
+    with db() as con:
+        s = state(con, save)
+        fresh(s, b.revision)
+        if b.end <= b.start:
+            reject("O fim precisa ser posterior ao início.")
+        bucket = (
+            "airports"
+            if b.kind == KINDS[0]
+            else "crew"
+            if b.kind == KINDS[4]
+            else "flights"
+        )
+        if bucket == "airports":
+            b.target = catalog.port_code(s["data"]["airports"], b.target)
+        if b.target not in s["data"][bucket]:
+            reject("Alvo inexistente no cadastro.")
+        body = b.model_dump(exclude={"revision"})
+        if bucket == "flights":
+            body["planned_dep"] = s["data"]["flights"][b.target]["dep"]
+        legs = affected_legs(s["data"], body)
+        affected = [leg["id"] for leg in legs]
+        if save:
+            body["initial_affected"] = affected
+            body["initial_legs"] = legs
+            con.execute("INSERT INTO events(body) VALUES(%s)", (Jsonb(body),))
+            con.execute("UPDATE workspace SET revision=revision+1")
+            audit(
+                con,
+                u["email"],
+                b.kind,
+                b.reason,
+                {"alvo": b.target, "trechos": affected},
+            )
+        return {"affected": affected, "legs": legs, "saved": save}
+
+
+@app.get("/api/events")
+def event_history(u=Depends(manager)):
+    with db() as con:
+        return list(
+            con.execute(
+                "SELECT id,created,version,discarded,body FROM events ORDER BY id DESC"
+            )
+        )
+
+
+class Withdrawal(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+    revision: int
+
+
+@app.post("/api/events/{eid}/withdraw")
+def withdraw(eid: int, b: Withdrawal, u=Depends(manager)):
+    with db() as con:
+        s = state(con, True)
+        fresh(s, b.revision)
+        row = con.execute(
+            "UPDATE events SET discarded=true WHERE id=%s AND version IS NULL AND NOT discarded RETURNING id",
+            (eid,),
+        ).fetchone()
+        if not row:
+            reject("O evento já saiu do cenário em trabalho.", 409)
+        con.execute("UPDATE workspace SET revision=revision+1 WHERE id=1")
+        audit(
+            con, u["email"], "Disrupção retirada do cenário", b.reason, {"evento": eid}
+        )
+        return {"ok": True}
+
+
+class Params(BaseModel):
+    seconds: float = Field(default=60, gt=0, le=300)
+    workers: int = Field(default=1, ge=1, le=8)
+    seed: int = Field(default=117, ge=0, le=999999)
+    gap: float = Field(default=0, ge=0, le=0.05)
+
+
+def run_one(rid, s, base, events, all_events, params, who):
+    try:
+        edited = [
+            k for k, f in s["data"]["flights"].items() if f != base["flights"].get(k)
+        ]
+        proposal, metrics, reason = solve(s["data"], events, edited, params)
+        body = dict(
+            params=params,
+            metrics=metrics,
+            error=reason,
+            events=all_events,
+            rules=RULES["version"],
+        )
+        status = "Sem solução" if proposal is None else "Em revisão"
+        if proposal is not None:
+            report = validate(proposal, all_events)
+            body.update(
+                proposal=proposal, report=report, comparison=compare(base, proposal)
+            )
+            if not all(r["ok"] for r in report):
+                status = "Bloqueada"
+    except Exception:
+        log.exception("Falha na execução %s", rid)
+        body = dict(
+            params=params,
+            error="Falha durante o cálculo. A escala publicada está disponível.",
+        )
+        status = "Falha"
+    with db() as con:
+        con.execute(
+            "UPDATE runs SET status=%s,body=%s WHERE id=%s", (status, Jsonb(body), rid)
+        )
+        audit(
+            con,
+            who,
+            "Cálculo concluído",
+            status,
+            {
+                "execução": rid,
+                "parâmetros": params,
+                "motor": body.get("metrics", {}),
+                "eventos": [e["event_id"] for e in events],
+            },
+        )
+
+
+@app.post("/api/runs")
+def new_run(b: Params, tasks: BackgroundTasks, u=Depends(manager)):
+    with db() as con:
+        s = state(con, True)
+        base = published(con, s["version"])
+        events = pending(con)
+        all_events = [
+            row["body"]
+            for row in con.execute(
+                "SELECT body FROM events WHERE NOT discarded ORDER BY id"
+            )
+        ]
+        params = b.model_dump()
+        fingerprint = hashlib.sha256(
+            json.dumps(
+                [s["revision"], params, RULES["version"]], sort_keys=True
+            ).encode()
+        ).hexdigest()
+        old = con.execute(
+            "SELECT id,status FROM runs WHERE fingerprint=%s AND status IN ('Em revisão','Processando','Bloqueada') ORDER BY id DESC LIMIT 1",
+            (fingerprint,),
+        ).fetchone()
+        if old:
+            return dict(id=old["id"], reused=True)
+        rid = con.execute(
+            "INSERT INTO runs(actor,revision,base,status,fingerprint,body) VALUES(%s,%s,%s,'Processando',%s,%s) RETURNING id",
+            (
+                u["email"],
+                s["revision"],
+                s["version"],
+                fingerprint,
+                Jsonb({"params": params}),
+            ),
+        ).fetchone()["id"]
+        audit(
+            con,
+            u["email"],
+            "Recálculo solicitado",
+            "Cenário isolado da publicação.",
+            {"execução": rid, "parâmetros": params},
+        )
+    tasks.add_task(run_one, rid, s, base, events, all_events, params, u["email"])
+    return {"id": rid, "reused": False}
+
+
+@app.get("/api/runs")
+def runs(u=Depends(manager)):
+    with db() as con:
+        return list(
+            con.execute(
+                "SELECT id,base,created,status FROM runs ORDER BY id DESC LIMIT 100"
+            )
+        )
+
+
+def selected(con, rid, lock=False):
+    r = con.execute(
+        "SELECT * FROM runs WHERE id=%s" + (" FOR UPDATE" if lock else ""), (rid,)
+    ).fetchone()
+    if not r:
+        reject("Execução inexistente.", 404)
+    return r
+
+
+@app.get("/api/runs/{rid}")
+def detail(rid: int, u=Depends(manager)):
+    with db() as con:
+        r = selected(con, rid)
+        b = r.pop("body")
+        b.pop("proposal", None)
+        r["stale"] = r["revision"] != state(con)["revision"]
+        return r | b
+
+
+class Decision(BaseModel):
+    action: Literal["publish", "reject", "adjust"]
+    reason: str = Field(min_length=3, max_length=500)
+    confirmed: bool = False
+    flight: str = ""
+    crew: list[str] = Field(default_factory=list, max_length=16)
+    edit_number: int = 0
+
+
+@app.post("/api/runs/{rid}/decision")
+def decide(rid: int, b: Decision, u=Depends(manager)):
+    with db() as con:
+        s = state(con, True)
+        r = selected(con, rid, True)
+        if r["status"] not in ("Em revisão", "Bloqueada"):
+            reject("Esta execução não está aberta para revisão.", 409)
+        body = r["body"]
+        if b.edit_number != body.get("edit_number", 0):
+            reject("A proposta recebeu outro ajuste. Abra-a novamente.", 409)
+        if b.action == "reject":
+            outcome = "Rejeitada"
+        else:
+            fresh(s, r["revision"])
+            candidate = body["proposal"]
+            if b.action == "adjust":
+                try:
+                    row = catalog.parse(
+                        "rosters", {"id": b.flight, "crew": b.crew}, candidate
+                    )
+                except ValueError as e:
+                    reject(str(e))
+                catalog.apply("rosters", row, candidate)
+                body["edit_number"] = b.edit_number + 1
+            report = validate(candidate, body["events"])
+            body["report"] = report
+            body["comparison"] = compare(published(con, r["base"]), candidate)
+            valid = all(x["ok"] for x in report)
+            if b.action == "publish":
+                if not b.confirmed or not valid:
+                    reject(
+                        "A publicação exige confirmação explícita e aprovação de todas as regras.",
+                        409,
+                    )
+                v = con.execute(
+                    "INSERT INTO versions(actor,data) VALUES(%s,%s) RETURNING id",
+                    (u["email"], Jsonb(candidate)),
+                ).fetchone()["id"]
+                con.execute(
+                    "UPDATE workspace SET version=%s,data=%s,revision=revision+1",
+                    (v, Jsonb(candidate)),
+                )
+                con.execute(
+                    "UPDATE events SET version=%s WHERE version IS NULL AND NOT discarded",
+                    (v,),
+                )
+                outcome = "Publicada"
+            else:
+                outcome = "Em revisão" if valid else "Bloqueada"
+        con.execute(
+            "UPDATE runs SET status=%s,body=%s,fingerprint=CASE WHEN %s THEN '' ELSE fingerprint END WHERE id=%s",
+            (outcome, Jsonb(body), b.action == "adjust", rid),
+        )
+        audit(
+            con,
+            u["email"],
+            {
+                "publish": "Publicação confirmada",
+                "reject": "Proposta rejeitada",
+                "adjust": "Ajuste manual",
+            }[b.action],
+            b.reason,
+            {
+                "execução": rid,
+                "resultado": outcome,
+                "parâmetros": body.get("params"),
+                "voo": b.flight,
+                "alternativas": "Manter a escala anterior ou recalcular com outros parâmetros.",
+                "eventos": [e.get("target") for e in body["events"]],
+            },
+        )
+        return {"status": outcome}
+
+
+@app.get("/api/rules")
+def rules(u=Depends(manager)):
+    return RULES
+
+
+@app.get("/api/audit")
+def trail(page: int = Query(1, ge=1), u=Depends(manager)):
+    with db() as con:
+        return dict(
+            items=list(
+                con.execute(
+                    "SELECT * FROM auditlog ORDER BY id DESC LIMIT 15 OFFSET %s",
+                    ((page - 1) * 15,),
+                )
+            ),
+            total=con.execute("SELECT count(*) AS n FROM auditlog").fetchone()["n"],
+        )
+
+
+from .exports import export_file
+
+
+@app.get("/api/export/{kind}/{fmt}")
+def export(
+    kind: Literal["scale", "audit", "report"],
+    fmt: Literal["csv", "pdf"],
+    rid: int = 0,
+    version: int = 0,
+    u=Depends(manager),
+):
+    with db() as con:
+        if kind == "scale":
+            ver = version or state(con)["version"]
+            row = con.execute(
+                "SELECT data FROM versions WHERE id=%s", (ver,)
+            ).fetchone()
+            if not row:
+                reject("Versão inexistente.", 404)
+            rows = [
+                [
+                    "Voo",
+                    "Origem",
+                    "Destino",
+                    "Partida (MAO)",
+                    "Chegada (MAO)",
+                    "Tripulação",
+                    "Situação",
+                ]
+            ] + [
+                [
+                    f["id"],
+                    f["origin"],
+                    f["dest"],
+                    stamp(f["dep"]),
+                    stamp(f["arr"]),
+                    ", ".join(f["crew"]),
+                    "Cancelado" if f["cancelled"] else "Programado",
+                ]
+                for f in sorted(row["data"]["flights"].values(), key=lambda f: f["dep"])
+            ]
+            title = f"Escala publicada · versão {ver}"
+        elif kind == "audit":
+            rows = [
+                [
+                    "Data (UTC)",
+                    "Usuário",
+                    "Evento",
+                    "Versão das regras",
+                    "Decisão",
+                    "Detalhes",
+                ]
+            ] + [
+                [
+                    str(r["created"]),
+                    r["actor"],
+                    r["event"],
+                    r["rules"],
+                    r["decision"],
+                    json.dumps(r["details"], ensure_ascii=False),
+                ]
+                for r in con.execute("SELECT * FROM auditlog ORDER BY id")
+            ]
+            title = "Trilha de auditoria"
+        else:
+            report = selected(con, rid)["body"].get("report")
+            if not report:
+                reject("Execução sem relatório disponível.")
+            rows = [["Regra", "Resultado", "Verificações", "Apuração"]] + [
+                [
+                    r["name"],
+                    "Conforme" if r["ok"] else "Violação",
+                    str(r["checks"]),
+                    " | ".join(r["details"]) or r["sample"],
+                ]
+                for r in report
+            ]
+            title = f"Conformidade · execução {rid}"
+        return export_file(title, kind, fmt, rows)
+
+
+dist = Path(__file__).resolve().parents[1] / "web" / "dist"
+if dist.exists():
+    app.mount("/", StaticFiles(directory=dist, html=True), name="web")

@@ -1,0 +1,1 @@
+"""SkySync — operações de tripulação."""

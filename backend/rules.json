@@ -1,0 +1,50 @@
+{
+  "version": "BR-AP-A-DEMO-1.1.0",
+  "label": "Regras do cenário · Demonstração",
+  "scope": "Escalas acadêmicas de voos domésticos em jatos, com tripulação simples, no recorte de transporte aéreo público regular do item 117.1(b)(1).",
+  "report_minutes": 30,
+  "release_minutes": 30,
+  "max_duty_minutes": 540,
+  "max_flight_minutes": 480,
+  "max_landings": 4,
+  "min_rest_minutes": 720,
+  "max_month_flight_minutes": 4800,
+  "max_year_flight_minutes": 48000,
+  "max_week_duty_minutes": 2640,
+  "max_month_duty_minutes": 10560,
+  "min_month_days_off": 10,
+  "max_consecutive_work_days": 6,
+  "min_day_off_minutes": 1440,
+  "operational": {
+    "fleet_minimum": {
+      "E190": {"Comandante": 1, "Copiloto": 1, "Comissário": 2},
+      "A320": {"Comandante": 1, "Copiloto": 1, "Comissário": 3}
+    },
+    "day_off_start_minutes": 300,
+    "first_departure_minutes": 360,
+    "last_arrival_minutes": 1080,
+    "near_duty_ratio": 0.9,
+    "near_rest_minutes": 60,
+    "min_connection_minutes": 30,
+    "max_quarter_flight_minutes": 14400,
+    "basis": "A conexão de 30 minutos e o teto trimestral de 240 horas são parâmetros internos da companhia fictícia. A composição requerida é especificada no cadastro de cada voo."
+  },
+  "interpretation": {
+    "periods": "O limite de voo de 480 minutos e o limite de quatro pousos aplicam-se por jornada. O tempo de voo considerado é o de calço a calço. A jornada doméstica inclui apresentação e encerramento.",
+    "rest": "O repouso de 12 horas aplica-se a jornada anterior de até 12 horas. O teto de jornada de 9 horas do cenário exclui jornadas longas. O repouso pressupõe transporte disponível ao encerramento.",
+    "days_off": "A folga tem pelo menos 24 horas na base contratual, após o repouso. O limite de seis períodos de 24 horas é contado da apresentação e inclui o repouso. A apuração mensal completa requer a escala de todo o mês, inclusive o par de folgas de sábado e domingo do art. 51.",
+    "scope_limits": "Uma avaliação operacional completa depende também das condições do operador, da atividade de solo, da redução noturna, das madrugadas, do cruzamento de fusos, de sobreaviso, de reserva e do histórico anterior e posterior à janela. Não são concedidas extensões por decisão automática."
+  },
+  "sources": [
+    {
+      "title": "Lei nº 13.475, de 28 de agosto de 2017",
+      "url": "https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2017/lei/l13475.htm",
+      "scope": "Arts. 30, 31, 33, 35, 36, 41, 48 e 50 a 53."
+    },
+    {
+      "title": "RBAC nº 117, Emenda 01",
+      "url": "https://pergamum.anac.gov.br/pergamum/vinculos/RBAC117EMD01.pdf",
+      "scope": "Apêndice A, A117.13, tabelas A.1 e A.3; A117.15, tabela A.4 e item (h); A117.23 e A117.25."
+    }
+  ]
+}

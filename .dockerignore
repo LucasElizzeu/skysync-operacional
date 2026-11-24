@@ -1,0 +1,11 @@
+web/node_modules
+web/dist
+.git
+**/__pycache__
+**/.pytest_cache
+tests
+*.zip
+
+
+.runtime/
+.ruff_cache/
