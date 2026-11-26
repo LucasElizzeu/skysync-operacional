@@ -1,0 +1,137 @@
+"""Rotações candidatas e alocação semanal da proposta histórica."""
+from bisect import bisect_left
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime, time, timedelta
+
+from .domain import RULES
+
+COMPOSITION = {"Comandante": 1, "Copiloto": 1, "Tripulante de Cabine": 4}
+DAY = 1440
+
+
+@dataclass(frozen=True, slots=True)
+class Rotation:
+    base: str
+    report: int
+    release: int
+    ids: tuple
+
+    @property
+    def duration(self):
+        return self.release - self.report
+
+
+@dataclass(slots=True)
+class Member:
+    id: str
+    reserve: bool
+    shifts: list = field(default_factory=list)
+    minutes: int = 0
+
+    def available(self, rotation):
+        rest = RULES["min_rest_minutes"]
+        return (len(self.shifts) < 5 and self.minutes+rotation.duration <= RULES["max_week_duty_minutes"]
+                and all(a//DAY != rotation.report//DAY and
+                        (b+rest <= rotation.report or rotation.release+rest <= a) for a,b in self.shifts))
+
+
+def candidates(flights, bases, start, end):
+    # O VRA da semana tem precisão de minuto, em horário de Brasília.
+    epoch = datetime.combine(start, time.min)
+    minute = timedelta(minutes=1)
+    legs = []
+    for f in flights:
+        dep, arr = f["dep"], f["arr"]
+        if dep and arr and start <= dep.date() <= arr.date() <= end and dep < arr and f["origin"] != f["dest"]:
+            legs.append((int((dep-epoch)//minute), int((arr-epoch)//minute), f["id"], f["company"], f["origin"], f["dest"]))
+    legs.sort()
+    routes = defaultdict(list)
+    for leg in legs:
+        _, _, _, company, origin, dest = leg
+        routes[company,origin].append(leg)
+        routes[company,origin,dest].append(leg)
+    times = {k:[leg[0] for leg in seq] for k,seq in routes.items()}
+    connection = RULES["operational"]["min_connection_minutes"]
+    rotations = []
+    def extend(ids, latest, flying):
+        dep, arr, cid, company, origin, dest = latest
+        ids = ids + (cid,)
+        if len(ids) > 1 and dest == base:
+            rotations.append(Rotation(base, report, arr+RULES["release_minutes"], ids))
+        if len(ids) == RULES["max_landings"]:
+            return
+        key = (company,dest,base) if len(ids)+1 == RULES["max_landings"] else (company,dest)
+        if key not in routes:
+            return
+        seq = routes[key]
+        for i in range(bisect_left(times[key], arr+connection), len(seq)):
+            nxt = seq[i]
+            if nxt[0] >= deadline:
+                break
+            flown = flying+nxt[1]-nxt[0]
+            if nxt[1]<=deadline and flown<=RULES["max_flight_minutes"]:
+                extend(ids, nxt, flown)
+    for leg in legs:
+        dep, arr, _, _, base, _ = leg
+        if base not in bases:
+            continue
+        report = dep-RULES["report_minutes"]
+        deadline = report+RULES["max_duty_minutes"]-RULES["release_minutes"]
+        if arr<deadline and arr-dep<=RULES["max_flight_minutes"]:
+            extend((),leg,arr-dep)
+    return rotations
+
+
+def distribute(people, rotations, priority):
+    pools = defaultdict(lambda: defaultdict(list))
+    for p in people:
+        pools[p["base"]][p["role"]].append(Member(p["id"],p["status"]=="Reserva"))
+    assigned, starts = {}, {}
+    for r in sorted(rotations,key=priority):
+        if any(fid in assigned for fid in r.ids):
+            continue
+        team = []
+        for role, count in COMPOSITION.items():
+            choices = [p for p in pools[r.base][role] if p.available(r)]
+            if len(choices)<count:
+                break
+            choices.sort(key=lambda p:(len(p.shifts),p.reserve,p.minutes,p.id))
+            team.extend(choices[:count])
+        else:
+            crew = [p.id for p in team]
+            for fid in r.ids:
+                assigned[fid] = crew
+                starts[fid] = r.ids[0]
+            for p in team:
+                p.shifts.append((r.report,r.release))
+                p.minutes += r.duration
+    return assigned,starts
+
+
+def weekly_capacity(people):
+    by_base = defaultdict(Counter)
+    for p in people:
+        by_base[p["base"]][p["role"]] += 1
+    return {base: min(5 * roles[role] // seats if roles[role] >= seats else 0
+                      for role, seats in COMPOSITION.items())
+            for base, roles in by_base.items()}
+
+
+def plan(people, flights, start, end):
+    capacity = weekly_capacity(people)
+    bases = {base for base, shifts in capacity.items() if shifts}
+    if not bases:
+        return {}, {}
+    rotations = candidates(flights,bases,start,end)
+    orders = (
+        lambda r:(-len(r.ids),r.duration,r.report,r.ids),
+        lambda r:(-len(r.ids),r.release,r.duration,r.ids),
+        lambda r:(r.report//DAY,-len(r.ids),r.duration,r.report,r.ids),
+        lambda r:(r.report//DAY,-len(r.ids),r.release,r.duration,r.ids),
+        lambda r:(r.report,-len(r.ids),r.duration,r.ids),
+    )
+    def score(result):
+        assigned,_ = result
+        return len(assigned),len({p for crew in assigned.values() for p in crew})
+    return max((distribute(people,rotations,order) for order in orders),key=score)

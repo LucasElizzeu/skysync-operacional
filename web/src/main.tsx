@@ -13,6 +13,7 @@ import {
   Plane,
   RadioTower,
   ShieldCheck,
+  Users,
   Waypoints,
 } from "lucide-react";
 import {
@@ -40,6 +41,7 @@ const pages = [
   { id: "cobertura", name: "Aeroportos", icon: MapPin },
   { id: "voos", name: "Voos", icon: Plane },
   { id: "escala-proposta", name: "Escala proposta", icon: ClipboardList },
+  { id: "tripulantes", name: "Tripulantes", icon: Users, private: true },
   { id: "escalas", name: "Escalas do TCC", icon: CalendarDays },
   { id: "disrupcoes", name: "Disrupções", icon: RadioTower },
   { id: "cadastros", name: "Cadastros do TCC", icon: Database, private: true },
@@ -183,7 +185,7 @@ function Console({
             </span>
           </div>
           <div className="actionrow">
-            {page === "escala-proposta" ? <span className="badge">Planejamento SkySync</span> : ["painel", "malha", "cobertura", "voos"].includes(page) ? (
+            {["escala-proposta","tripulantes"].includes(page) ? <span className="badge">Planejamento SkySync</span> : ["painel", "malha", "cobertura", "voos"].includes(page) ? (
               <span className="badge">Histórico ANAC</span>
             ) : (
               <span className="badge">Cenário do TCC</span>
@@ -217,12 +219,12 @@ function Console({
                 {name}
               </h1>
             </div>
-            <span className="date-chip">
+            {page !== "tripulantes" && <span className="date-chip">
               <CalendarDays size={15} />
               {["painel", "malha", "cobertura", "voos", "escala-proposta"].includes(page)
                 ? period
                 : "23–29 nov 2026"}
-            </span>
+            </span>}
           </div>
           <Feedback>{err}</Feedback>
           {!found ? (
@@ -236,6 +238,7 @@ function Console({
               {page === "cobertura" && <Airports info={d.vra} />}
               {page === "voos" && <Flights info={d.vra} />}
               {page === "escala-proposta" && <ProposedRoster manager={manager} />}
+              {page === "tripulantes" && <CrewDirectory airports={d.vra.airports} />}
               {page === "cadastros" && (
                 <>
                   <div className="section-row">
@@ -254,8 +257,7 @@ function Console({
                     {[
                       ["airports", "Aeroportos"],
                       ["flights", "Voos"],
-                      ["crew", "Tripulantes"],
-                      ["crew-directory", "Pré-cadastro (TXT)"],
+                      ["crew", "Tripulantes do cenário"],
                     ].map(([k, t]) => (
                       <button
                         className={kind === k ? "active" : ""}
@@ -266,8 +268,9 @@ function Console({
                         {t}
                       </button>
                     ))}
+                    <a className="btn subtle small" href="#tripulantes">Cadastro de tripulantes</a>
                   </div>
-                  {kind === "crew-directory" ? <CrewDirectory /> : <Records key={kind} kind={kind} draft {...props} />}
+                  <Records key={kind} kind={kind} draft {...props} />
                 </>
               )}
               {page === "escalas" && (

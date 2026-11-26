@@ -620,6 +620,28 @@ class CrewFile(BaseModel):
     confirm: bool = False
 
 
+class DirectoryEntry(BaseModel):
+    id: str = Field(min_length=1, max_length=20)
+    first_name: str = Field(min_length=1, max_length=120)
+    last_name: str = Field(min_length=1, max_length=120)
+    role: str = Field(max_length=50)
+    base: str = Field(max_length=3)
+    status: str = Field(max_length=15)
+
+
+@app.post("/api/crew-directory", status_code=201)
+def create_directory_entry(b: DirectoryEntry, u=Depends(manager)):
+    with db() as con:
+        try:
+            row = crew_directory.add(con, [getattr(b,k) for k in crew_directory.COLUMNS])
+        except ValueError as exc:
+            reject(str(exc))
+        if row is None:
+            reject("Esta matrícula já está cadastrada.", 409)
+        audit(con,u["email"],"Cadastro de tripulante","Tripulante incluído no cadastro.",{"matrícula":row["id"]})
+        return {"id": row["id"]}
+
+
 @app.get("/api/crew-directory")
 def list_crew_directory(q: str = Query("", max_length=120), page: int = Query(1, ge=1, le=1000000),
                         u=Depends(manager)):
@@ -637,8 +659,8 @@ def import_crew_directory(b: CrewFile, u=Depends(manager)):
         if b.confirm and result["new"]:
             vra_proposal.prepare(con)
             audit(con, u["email"], "Importação de tripulantes",
-                  f"{result['new']} incluídos no pré-cadastro.",
-                  {"origem": "TXT", "incluídos": result["new"], "existentes": result["existing"]})
+                  f"{result['new']} incluídos no cadastro.",
+                  {"incluídos": result["new"], "existentes": result["existing"]})
         return result
 
 
@@ -651,6 +673,17 @@ def proposed_roster(scope: Literal["all", "assigned", "uncovered"] = "assigned",
         reject("A consulta por matrícula exige o perfil Gestor.", 403)
     with db() as con:
         return vra_proposal.listing(con, scope, airport.strip().upper(), page, is_manager, member.strip())
+
+
+@app.post("/api/vra-proposal/recalculate")
+def recalculate_vra_proposal(u=Depends(manager)):
+    with db() as con:
+        summary = vra_proposal.prepare(con, refresh=True)
+        if not summary:
+            reject("Cadastre os tripulantes antes de recalcular a proposta.")
+        audit(con,u["email"],"Revisão da escala proposta","Distribuição semanal conferida.",
+              {"etapas com equipe":summary["assigned"],"tripulantes":summary["used"]})
+        return summary
 
 
 class Event(BaseModel):

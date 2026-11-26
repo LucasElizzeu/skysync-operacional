@@ -17,7 +17,19 @@ def test_rotacoes_em_base_companhia_conexao_e_descanso():
                flight(5,"MAO","BEL",300), flight(6,"BEL","MAO",410),
                flight(7,"MAO","BEL",1440), flight(8,"BEL","MAO",1550)]
     assigned = allocate(people, flights)
-    assert set(assigned) == {1,4,7,8}
+    assert set(assigned) == {1,4,5,6,7,8}
     assert assigned[1] == assigned[4] == assigned[7] == assigned[8]
     assert len(set(assigned[1])) == 6 and not allocate(people[:-1], flights)
     assert allocate(people[::-1],flights[::-1]) == assigned
+
+
+def test_tres_etapas_e_descanso_antes_da_jornada_seguinte():
+    roles = ["Comandante", "Copiloto"] + ["Tripulante de Cabine"] * 4
+    people = [dict(id=str(i),role=r,base="MAO",status="Disponível") for i,r in enumerate(roles)]
+    start = datetime(2026,9,21,16)
+    def leg(i, a, b, hour):
+        dep = start + timedelta(hours=hour)
+        return dict(id=i,origin=a,dest=b,dep=dep,arr=dep+timedelta(hours=1),company="AAA")
+    flights = [leg(1,"MAO","BEL",0),leg(2,"BEL","BSB",2),leg(3,"BSB","MAO",4),
+               leg(4,"MAO","BEL",12),leg(5,"BEL","MAO",14)]
+    assert set(allocate(people,flights)) == {1,2,3}

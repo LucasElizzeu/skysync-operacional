@@ -19,6 +19,30 @@ HEADER = ["ID", "Nome", "Sobrenome", "Cargo", "Base", "Status"]
 ROLES = {"Comandante", "Copiloto", "Tripulante de Cabine"}
 
 
+def person(fields):
+    cid, first, last, role, base, status = (value.strip() for value in fields)
+    base = base.upper()
+    if not re.fullmatch(r"[0-9]{1,20}", cid):
+        raise ValueError("Informe uma matrícula com até 20 dígitos.")
+    if not all(1 <= len(v) <= 120 and v.isprintable() for v in (first,last)):
+        raise ValueError("Confira o nome e o sobrenome.")
+    if role not in ROLES or status not in {"Disponível", "Reserva"}:
+        raise ValueError("Cargo ou situação inválidos.")
+    if not re.fullmatch(r"[A-Z]{3}",base):
+        raise ValueError("Informe o código IATA da base.")
+    return dict(zip(COLUMNS,(cid,first,last,role,base,status)))
+
+
+def add(con, fields):
+    row = person(fields)
+    if not con.execute("SELECT 1 FROM vra_airports WHERE iata=%s",(row["base"],)).fetchone():
+        raise ValueError("A base indicada não consta no cadastro de aeroportos.")
+    added = con.execute("""INSERT INTO crew_directory(id,first_name,last_name,role,base,status)
+                           VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO NOTHING RETURNING id""",
+                        tuple(row[k] for k in COLUMNS)).fetchone()
+    return row if added else None
+
+
 def parse(content):
     rows = []
     seen = set()
@@ -29,7 +53,7 @@ def parse(content):
             if parts == HEADER:
                 in_table = True
             elif len(parts) > 1:
-                raise ValueError(f"Linha {number}: confira o cabeçalho do TXT.")
+                raise ValueError(f"Linha {number}: confira o cabeçalho do arquivo.")
             continue
         if not line.strip() or re.fullmatch(r"[-+\s]+", line):
             continue
@@ -40,21 +64,16 @@ def parse(content):
             continue
         if ended or len(parts) != len(COLUMNS):
             raise ValueError(f"Linha {number}: esperados seis campos separados por |.")
-        cid, first, last, role, base, status = parts
-        if not re.fullmatch(r"[0-9]{1,20}", cid) or cid in seen:
-            raise ValueError(f"Linha {number}: matrícula inválida ou repetida.")
-        if not (1 <= len(first) <= 120 and 1 <= len(last) <= 120) or any(
-            not value.isprintable() for value in (first, last)
-        ):
-            raise ValueError(f"Linha {number}: confira o nome e o sobrenome.")
-        if role not in ROLES or status not in {"Disponível", "Reserva"}:
-            raise ValueError(f"Linha {number}: cargo ou status não reconhecido.")
-        if not re.fullmatch(r"[A-Z]{3}", base):
-            raise ValueError(f"Linha {number}: informe uma base com código IATA.")
-        seen.add(cid)
-        rows.append(dict(zip(COLUMNS, parts)))
+        try:
+            row = person(parts)
+        except ValueError as exc:
+            raise ValueError(f"Linha {number}: {exc}") from exc
+        if row["id"] in seen:
+            raise ValueError(f"Linha {number}: matrícula repetida.")
+        seen.add(row["id"])
+        rows.append(row)
     if not in_table or not 1 <= len(rows) <= 2000:
-        raise ValueError("Veja se o TXT contém o cabeçalho e de 1 a 2.000 tripulantes.")
+        raise ValueError("Confira o cabeçalho do arquivo e envie de 1 a 2.000 tripulantes.")
     return rows
 
 

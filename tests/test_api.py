@@ -107,6 +107,55 @@ def test_pre_cadastro_txt_transacional_e_privado(clients):
     assert manager.get("/api/dashboard").json()["revision"] == before
 
 
+def test_cadastro_manual_recalculo_e_permissoes(clients):
+    from backend.store import db
+    manager, reader = clients
+    path = "/api/crew-directory"
+    entry = dict(id="00019",first_name="Iara",last_name="Pereira",base="mao",
+                 role="Comandante",status="Disponível")
+    recalc = "/api/vra-proposal/recalculate"
+    for route, payload in [
+        (path,entry), (path+"/import",dict(content="teste",confirm=True)), (recalc,{}),
+        ("/api/catalog/crew",dict(revision=1,record={})),
+        ("/api/import",dict(kind="crew",fmt="json",content="[]",confirm=True,revision=1)),
+        ("/api/runs",{}), ("/api/runs/1/decision",dict(action="publish",reason="Conferida",confirmed=True)),
+    ]:
+        assert reader.post(route,json=payload).status_code == 403
+    assert manager.post(path,json=entry|{"role":"Inválido"}).status_code == 422
+    assert manager.post(path,json=entry|{"base":"XXX"}).status_code == 422
+    assert manager.post(path,json=entry).status_code == 201
+    assert manager.post(path,json=entry|{"last_name":"Outra"}).status_code == 409
+    row = manager.get(path,params={"q":"00019"}).json()["items"][0]
+    assert row == entry|{"base":"MAO"}
+    first = manager.post(recalc).json()
+    assert first["participants"] == 1 and first["assigned"] == first["max_rotations"] == 0
+    assert manager.post(path,json=entry|{"id":"00020"}).status_code == 201
+    second = manager.post(recalc).json()
+    assert second["participants"] == 2 and second == manager.post(recalc).json()
+    assert reader.get("/api/vra-proposal?scope=uncovered&airport=MAO").json()["total"] > 0
+    with db() as con:
+        assert con.execute("SELECT count(*) n FROM accounts").fetchone()["n"] == 2
+        assert con.execute("SELECT count(*) n FROM vra_proposal_archive").fetchone()["n"] == 1
+
+
+def test_migracao_de_proposta_preserva_primeira_distribuicao(clients):
+    from backend.store import db
+    from psycopg.types.json import Jsonb
+    from backend.vra_proposal import prepare
+    previous = dict(start="2026-09-21",end="2026-09-27",cancelled=0,source_sha256="teste",assigned=1)
+    with db() as con:
+        con.execute("INSERT INTO crew_directory VALUES ('0001','Ana','Silva','Comandante','MAO','Reserva')")
+        con.execute("INSERT INTO vra_proposal_summary(id,summary) VALUES (1,%s)", (Jsonb(previous),))
+        con.execute("""INSERT INTO vra_proposal_legs VALUES
+                    (1,'2026-09-21','AAA','01','MAO','BEL',NULL,NULL,ARRAY['0001'])""")
+        updated = prepare(con)
+        assert updated == prepare(con) and updated["assigned"] == 0 and updated["performed"] == 1
+        archive = con.execute("SELECT summary,assignments FROM vra_proposal_archive").fetchall()
+        assert archive == [dict(summary=previous,assignments={"1":[["0001"],None]})]
+        assert con.execute("SELECT number,origin,dest FROM vra_proposal_legs").fetchone() == {
+            "number":"01","origin":"MAO","dest":"BEL"}
+
+
 def test_privacidade_da_escala_proposta(clients):
     from backend.store import db
     manager, reader = clients

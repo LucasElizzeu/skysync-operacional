@@ -911,7 +911,9 @@ export function Audit({ tick }: { tick: number }) {
                   <details>
                     <summary>Detalhes</summary>
                     <p>{r.rules}</p>
-                    <pre>{JSON.stringify(r.details, null, 2)}</pre>
+                    <pre>{JSON.stringify(r.details, (key, value) =>
+                      r.event === "Importação de tripulantes" && key === "origem" && value === "TXT"
+                        ? "Importação em lote" : value, 2)}</pre>
                   </details>
                 </td>
               </tr>
