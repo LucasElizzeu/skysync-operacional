@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -13,7 +13,7 @@ import {
 
 export type Rec = Record<string, any>;
 export type Role = "Gestor" | "Leitor";
-export type Account = { email: string; role: Role };
+export type Account = { email: string; role: Role; expires_at: string };
 export const days = [
   "23 nov · Seg",
   "24 nov · Ter",
@@ -146,11 +146,13 @@ export function Modal({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current!;
+    const opener = document.activeElement;
     el.showModal();
     return () => {
       el.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
   }, []);
   return (

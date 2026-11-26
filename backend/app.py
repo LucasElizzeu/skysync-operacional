@@ -3,6 +3,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 from collections import Counter
 from contextlib import asynccontextmanager
@@ -20,6 +21,8 @@ from fastapi import (
     Response,
 )
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.staticfiles import StaticFiles
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
@@ -79,7 +82,7 @@ def token_hash(token):
 def user(req: Request):
     with db() as con:
         account = con.execute(
-            "SELECT a.email,a.role FROM sessions s JOIN accounts a USING(email) WHERE s.token=%s AND s.expires>now()",
+            "SELECT a.email,a.role,s.expires AS expires_at FROM sessions s JOIN accounts a USING(email) WHERE s.token=%s AND s.expires>now()",
             (token_hash(req.cookies.get("skysync", "")),),
         ).fetchone()
         if not account:
@@ -99,6 +102,84 @@ class Login(BaseModel):
     role: Literal["Gestor", "Leitor"]
 
 
+class Registration(Login):
+    password: str = Field(min_length=12, max_length=256)
+    manager_id: str = Field(default="", max_length=128)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(req: Request, exc: RequestValidationError):
+    if req.url.path in ("/api/register", "/api/login"):
+        return JSONResponse({"detail": "Confira o e-mail, a senha e o perfil informados."}, 422)
+    return await request_validation_exception_handler(req, exc)
+
+
+def session_cookie(res, token):
+    res.set_cookie(
+        "skysync", token, httponly=True, samesite="strict",
+        secure=os.getenv("COOKIE_SECURE") == "1", max_age=28800,
+    )
+
+
+def start_session(con, res, email, role):
+    token = secrets.token_urlsafe(32)
+    con.execute("DELETE FROM sessions WHERE expires<=now()")
+    expiry = con.execute(
+        "INSERT INTO sessions VALUES(%s,%s,now()+interval '8 hours') RETURNING expires",
+        (token_hash(token), email),
+    ).fetchone()
+    session_cookie(res, token)
+    return dict(email=email, role=role, expires_at=expiry["expires"])
+
+
+@app.post("/api/session/extend")
+def extend_session(req: Request, res: Response):
+    token = req.cookies.get("skysync", "")
+    with db() as con:
+        row = con.execute("""UPDATE sessions SET expires=now()+interval '8 hours'
+                 WHERE token=%s AND expires>now() RETURNING expires AS expires_at""",
+                 (token_hash(token),)).fetchone()
+        if not row:
+            reject("Entre novamente para continuar.", 401)
+        session_cookie(res, token)
+        return row
+
+
+@app.get("/api/manager-invitation")
+def manager_invitation(u=Depends(manager)):
+    with db() as con:
+        return con.execute("SELECT code FROM manager_invitation WHERE id=1").fetchone()
+
+
+@app.post("/api/register", status_code=201)
+def register(b: Registration, res: Response):
+    email = b.email.strip().lower()
+    local, _, domain = email.partition("@")
+    if (not local or len(local) > 64 or local.startswith(".") or local.endswith(".")
+            or ".." in local or not re.fullmatch(r"[\w.!#$%&'*+/=?^_\x60{|}~-]+", local)
+            or "." not in domain or not all(
+                re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                for label in domain.split("."))):
+        reject("Informe um endereço de e-mail válido.")
+    if not b.password.strip():
+        reject("Informe uma senha com pelo menos 12 caracteres.")
+    with db() as con:
+        if b.role == "Gestor":
+            code = con.execute("SELECT code FROM manager_invitation WHERE id=1").fetchone()["code"]
+            if not hmac.compare_digest(b.manager_id.strip().encode(), code.encode()):
+                reject("ID global de gestor inválido. Confira o convite recebido.", 403)
+        salt = secrets.token_hex(16)
+        created = con.execute(
+            """INSERT INTO accounts(email,role,salt,digest) VALUES(%s,%s,%s,%s)
+               ON CONFLICT(email) DO NOTHING RETURNING email""",
+            (email, b.role, salt, password_hash(b.password, salt)),
+        ).fetchone()
+        if not created:
+            reject("Esse e-mail já está cadastrado. Use a opção Entrar.", 409)
+        audit(con, email, "Conta criada", f"Cadastro de {b.role}.")
+        return start_session(con, res, email, b.role)
+
+
 @app.post("/api/login")
 def login(b: Login, res: Response):
     with db() as con:
@@ -115,21 +196,7 @@ def login(b: Login, res: Response):
                 f"Esta conta tem perfil {a['role']}. Selecione Acesso {a['role']} para entrar.",
                 403,
             )
-        token = secrets.token_urlsafe(32)
-        con.execute("DELETE FROM sessions WHERE expires<=now()")
-        con.execute(
-            "INSERT INTO sessions VALUES(%s,%s,now()+interval '8 hours')",
-            (token_hash(token), a["email"]),
-        )
-        res.set_cookie(
-            "skysync",
-            token,
-            httponly=True,
-            samesite="strict",
-            secure=os.getenv("COOKIE_SECURE") == "1",
-            max_age=28800,
-        )
-        return dict(email=a["email"], role=a["role"])
+        return start_session(con, res, a["email"], a["role"])
 
 
 @app.get("/api/me")

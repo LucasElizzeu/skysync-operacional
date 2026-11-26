@@ -54,6 +54,10 @@ def init():
         BEGIN RAISE EXCEPTION 'Histórico imutável'; END; $$;
         """)
         con.execute("SELECT pg_advisory_xact_lock(1774)")
+        con.execute("""CREATE TABLE IF NOT EXISTS manager_invitation (
+            id integer PRIMARY KEY CHECK (id = 1), code text NOT NULL)""")
+        con.execute("""INSERT INTO manager_invitation(id,code) VALUES(1,%s)
+                       ON CONFLICT(id) DO NOTHING""", (secrets.token_urlsafe(24),))
         install_reference(con)
         vra.install(con)
         for table in ("auditlog", "versions"):

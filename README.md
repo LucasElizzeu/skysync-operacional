@@ -12,6 +12,8 @@ Para reproduzir o recorte, execute `python data/importar_semana.py aeroportos_vo
 
 ## Acesso na nuvem pelo Render
 
+Na tela inicial, **Criar conta** abre o cadastro de Leitor ou Gestor. Cada pessoa informa seu e-mail e escolhe uma senha de pelo menos 12 caracteres. O Leitor recebe acesso ao concluir o cadastro. Para cadastrar um Gestor, um gestor autenticado abre **Cadastros do TCC → Convidar gestor → Copiar ID** e envia o código ao convidado em particular. O convite global é gerado pelo servidor uma vez, persiste no PostgreSQL e é verificado antes da criação da conta. As contas existentes continuam com seu perfil original. [Abrir cadastro](https://skysync-operacional.onrender.com/#criar-conta)
+
 O serviço Docker roda no Render e o PostgreSQL 17 no projeto `skysync-operacional` do Neon Free, ambos em Oregon. A variável secreta `SKYSYNC_NEON_URL` no Render guarda a conexão direta ao Neon com TLS. Ao criar um novo serviço a partir do Blueprint, forneça essa variável no painel do Render. A instalação local usa `DATABASE_URL`. O endereço da publicação é [SkySync Operacional](https://skysync-operacional.onrender.com/).
 
 Entre com `gestor@skysync.demo` ou `leitor@skysync.demo`. Cada perfil tem uma senha própria gerada pelo Render. O titular do serviço pode consultá-las em **skysync-operacional → Environment**, nas variáveis `SKYSYNC_GESTOR_PASSWORD` e `SKYSYNC_LEITOR_PASSWORD`. Para trocar uma delas, defina um novo valor com pelo menos 12 caracteres e faça o deploy. A aplicação encerra as sessões daquela conta ao aplicar a troca.
@@ -112,7 +114,7 @@ A memória é a maior RSS amostrada no processo durante o cálculo. A energia re
 
 ## Verificação e desenvolvimento
 
-Os 27 testes de regras, malha, cobertura, semana da ANAC e API passaram com PostgreSQL. Os casos incluem troca indevida de perfil, escrita recusada ao Leitor, proteção dos dados individuais, exportações, ajuste inválido, timeout, proposta desatualizada e falha de auditoria que força a reversão integral da publicação.
+Os 28 testes de cadastro, permissões, regras, malha, cobertura, semana da ANAC e API passaram com PostgreSQL. Os casos incluem troca indevida de perfil, escrita recusada ao Leitor, proteção dos dados individuais, exportações, ajuste inválido, timeout, proposta desatualizada e falha de auditoria que força a reversão integral da publicação.
 
 Na versão anterior à integração VRA, o fluxo do fechamento foi percorrido no Chromium com teclado e viewport de 390 × 844. O teste abriu a publicação com outra conta, pesquisou SS1000 e consultou as evidências de um aeródromo com carga. O teste de interface registrou zero erros JavaScript e zero violações detectadas por axe-core nas sete combinações de tela e tema examinadas. Esse ensaio automatizado cobre parte dos critérios WCAG 2.2 AA. A avaliação com leitores de tela reais e a pesquisa de usabilidade SUS continuam abertas.
 

@@ -9,7 +9,8 @@
   --card: #fff;
   --ink: #132c40;
   --muted: #506371;
-  --border: #ccd5d9;
+  --border: #73828a;
+  --focus: #704100;
   --soft: #eef3f4;
   --teal: #006c61;
   --teal2: #08796f;
@@ -26,7 +27,8 @@
   --card: #142937;
   --ink: #edf6f7;
   --muted: #b6c5cf;
-  --border: #5b727e;
+  --border: #92a6af;
+  --focus: #ffcd70;
   --soft: #203846;
   --teal: #86e1cc;
   --teal2: #086e63;
@@ -119,7 +121,7 @@ select:focus-visible,
 textarea:focus-visible,
 summary:focus-visible,
 [tabindex="0"]:focus-visible {
-  outline: 3px solid #d38b19;
+  outline: 3px solid var(--focus);
   outline-offset: 3px;
 }
 button svg,
@@ -144,6 +146,8 @@ button svg {
 .skip:focus {
   top: 10px;
 }
+.map-card, .net-panel, .sidebar { --focus: #ffcd70; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .brand,
 .brand-line,
 .actionrow,
@@ -383,6 +387,10 @@ button svg {
 .login-form h1 {
   margin: 12px 0 7px;
 }
+.account-switch { text-align: center; margin: 14px 0; color: var(--muted); }
+.account-switch a { color: var(--teal); font-weight: 650; }
+.registration-fields { margin-top: 13px; }
+.invite-input { font-family: monospace; }
 .intro,
 .muted {
   color: var(--muted);
@@ -430,7 +438,7 @@ button svg {
   height: 1px;
 }
 .role-card:has(input:focus-visible) {
-  outline: 3px solid #d38b19;
+  outline: 3px solid var(--focus);
   outline-offset: 3px;
 }
 .role-card.chosen {
@@ -531,8 +539,8 @@ textarea::placeholder {
   padding: 11px 10px 11px 0;
 }
 .input-icon:focus-within {
-  outline: 2px solid var(--teal);
-  outline-offset: 1px;
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
 }
 .input-icon input:focus-visible {
   outline: none;

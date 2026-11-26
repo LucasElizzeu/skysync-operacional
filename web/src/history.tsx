@@ -397,6 +397,9 @@ export function Flights({ info }: { info: Rec }) {
   return (
     <section className="panel">
       <h2>Etapas de voo · ANAC</h2>
+      <p className="sr-only" role="status" aria-atomic="true">
+        {data ? `${fmt(data.total)} etapas encontradas. Página ${page}.` : ""}
+      </p>
       <Source info={info} />
       <div className="filters">
         <label>

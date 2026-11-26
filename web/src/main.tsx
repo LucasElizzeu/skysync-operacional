@@ -21,6 +21,7 @@ import {
   Feedback,
   message,
   Theme,
+  useData,
   type Account,
   type Rec,
 } from "./shared";
@@ -67,6 +68,7 @@ function Console({
   const manager = a.role === "Gestor",
     [page, setPage] = useState(location.hash.slice(1) || "painel"),
     [menu, open] = useState(false),
+    [inviteOpen, setInviteOpen] = useState(false),
     [tick, inc] = useState(0),
     [kind, cad] = useState("airports"),
     [err, setErr] = useState("");
@@ -111,6 +113,9 @@ function Console({
         ? "Alertas"
         : found?.name || "Acesso restrito";
   const props = { manager, tick, refresh, revision: d?.revision || 0 };
+  useEffect(() => {
+    document.title = name + " · SkySync";
+  }, [name]);
   async function leave() {
     try {
       await api("logout", {});
@@ -140,6 +145,7 @@ function Console({
   );
   return (
     <div className="console">
+      <SessionWarning expiresAt={a.expires_at} />
       <a
         href="#conteudo"
         onClick={(e) => {
@@ -228,6 +234,18 @@ function Console({
               {page === "voos" && <Flights info={d.vra} />}
               {page === "cadastros" && (
                 <>
+                  <div className="section-row">
+                    <h2>Cadastros do cenário</h2>
+                    <button
+                      className="btn subtle"
+                      onClick={() => setInviteOpen(true)}
+                    >
+                      Convidar gestor
+                    </button>
+                  </div>
+                  {inviteOpen && (
+                    <ManagerInvitation close={() => setInviteOpen(false)} />
+                  )}
                   <div className="tabs" aria-label="Tipo de cadastro">
                     {[
                       ["airports", "Aeroportos"],
@@ -274,6 +292,76 @@ function Console({
   );
 }
 import { Modal } from "./shared";
+function SessionWarning({ expiresAt }: { expiresAt: string }) {
+  const [expires, setExpires] = useState(expiresAt),
+    [open, setOpen] = useState(false),
+    [error, setError] = useState("");
+  useEffect(() => {
+    const warningAt = Date.parse(expires) - 5 * 60_000;
+    if (!Number.isFinite(warningAt)) return;
+    const timer = window.setTimeout(() => setOpen(true), Math.max(0, warningAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [expires]);
+  async function extend() {
+    try {
+      const result = await api<{expires_at: string}>("session/extend", {});
+      setExpires(result.expires_at);
+      setError("");
+      setOpen(false);
+    } catch (e) {setError(message(e));}
+  }
+  return open ? <Modal title="Sua sessão vai expirar" close={() => setOpen(false)}>
+    <p>Para continuar por mais oito horas e manter o formulário aberto, prolongue sua sessão.</p>
+    <Feedback>{error}</Feedback>
+    <button className="primary" onClick={extend}>Prolongar sessão</button>
+  </Modal> : null;
+}
+function ManagerInvitation({ close }: { close: () => void }) {
+  const { data, error } = useData<{ code: string }>("manager-invitation");
+  const field = useRef<HTMLInputElement>(null);
+  const [notice, setNotice] = useState("");
+  async function copy() {
+    if (!data) return;
+    try {
+      await navigator.clipboard.writeText(data.code);
+      setNotice("ID copiado.");
+    } catch {
+      field.current?.select();
+      setNotice("O ID está selecionado. Use a opção de copiar do navegador.");
+    }
+  }
+  return (
+    <Modal title="Convidar gestor" close={close}>
+      <p>
+        Compartilhe este código em particular com quem você autoriza a criar uma
+        conta de Gestor.
+      </p>
+      <Feedback>{error}</Feedback>
+      {data ? (
+        <>
+          <label className="field">
+            ID global de gestor
+            <input
+              className="invite-input"
+              readOnly
+              ref={field}
+              value={data.code}
+              onFocus={(e) => e.target.select()}
+            />
+          </label>
+          <div className="actions">
+            <button className="btn subtle" onClick={copy}>
+              Copiar ID
+            </button>
+          </div>
+          <span role="status">{notice}</span>
+        </>
+      ) : (
+        !error && <p role="status">Carregando convite…</p>
+      )}
+    </Modal>
+  );
+}
 function MobileNav({
   close,
   children,

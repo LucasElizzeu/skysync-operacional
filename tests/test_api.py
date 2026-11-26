@@ -99,6 +99,52 @@ def closure(m):
     return run, m.get(f"/api/runs/{run}").json()
 
 
+def test_self_registration_and_manager_invite(clients):
+    from backend.store import db, init
+    m, r = clients
+    invite = m.get("/api/manager-invitation")
+    assert invite.status_code == 200 and invite.headers["Cache-Control"] == "no-store"
+    code = invite.json()["code"]
+    assert len(code) >= 32 and r.get("/api/manager-invitation").status_code == 403
+    with TestClient(app) as visitor:
+        assert visitor.get("/api/manager-invitation").status_code == 401
+        assert code not in visitor.get("/api/vra/info").text
+        reader = dict(email="  Aluna@Example.org ", password="Senha-Pessoal-2026!", role="Leitor")
+        promotion = dict(reader, role="Gestor")
+        for extra in ({}, {"manager_id": "inválido"}):
+            assert visitor.post("/api/register", json=promotion | extra).status_code == 403
+        assert visitor.get("/api/me").status_code == 401
+        assert visitor.post("/api/register", json=reader | {"email": "invalido"}).status_code == 422
+        invalid = visitor.post("/api/register", json=reader | {"password": "curta", "manager_id": code})
+        assert invalid.status_code == 422 and code not in invalid.text and "curta" not in invalid.text
+        created = visitor.post("/api/register", json=reader)
+        assert created.status_code == 201 and "httponly" in created.headers["set-cookie"].lower()
+        assert created.json()["role"] == "Leitor" and created.json()["email"] == "aluna@example.org"
+        renewed = visitor.post("/api/session/extend")
+        assert renewed.status_code == 200 and renewed.json()["expires_at"] > created.json()["expires_at"]
+        assert visitor.get("/api/dashboard").status_code == 200
+        assert visitor.get("/api/manager-invitation").status_code == 403
+        assert visitor.post("/api/register", json=promotion | {"manager_id": code}).status_code == 409
+        assert visitor.get("/api/me").json()["role"] == "Leitor"
+        visitor.post("/api/logout")
+        assert visitor.post("/api/session/extend").status_code == 401
+        assert visitor.post("/api/login", json=reader).status_code == 200
+        visitor.post("/api/logout")
+        invited = dict(promotion, email="Equipe@Example.org", manager_id=code)
+        created = visitor.post("/api/register", json=invited)
+        assert created.status_code == 201 and created.json()["role"] == "Gestor"
+        assert visitor.get("/api/manager-invitation").json()["code"] == code
+        init()
+        assert m.get("/api/manager-invitation").json()["code"] == code
+        assert visitor.get("/api/audit").status_code == 200
+        visitor.post("/api/logout")
+        assert visitor.post("/api/login", json=promotion | {"email":invited["email"]}).status_code == 200
+        with db() as con:
+            assert con.execute("SELECT count(*) n FROM accounts").fetchone()["n"] == 4
+            assert con.execute("SELECT count(*) n FROM auditlog WHERE event='Conta criada'").fetchone()["n"] == 2
+            assert code not in str(con.execute("SELECT * FROM auditlog").fetchall())
+
+
 def test_permissions_and_publication(clients):
     m, r = clients
     assert (
