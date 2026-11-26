@@ -29,6 +29,7 @@ import { Login } from "./login";
 import { Airports, Flights, Network, Overview, period } from "./history";
 import { MapPin } from "lucide-react";
 import { Published, Records } from "./catalog";
+import { CrewDirectory } from "./crew-directory";
 import { Audit, Events, Planning } from "./operations";
 import "./style.css";
 
@@ -251,6 +252,7 @@ function Console({
                       ["airports", "Aeroportos"],
                       ["flights", "Voos"],
                       ["crew", "Tripulantes"],
+                      ["crew-directory", "Pré-cadastro (TXT)"],
                     ].map(([k, t]) => (
                       <button
                         className={kind === k ? "active" : ""}
@@ -262,7 +264,7 @@ function Console({
                       </button>
                     ))}
                   </div>
-                  <Records key={kind} kind={kind} draft {...props} />
+                  {kind === "crew-directory" ? <CrewDirectory /> : <Records key={kind} kind={kind} draft {...props} />}
                 </>
               )}
               {page === "escalas" && (
@@ -395,7 +397,7 @@ function App() {
   const toggle = () => theme((x) => !x);
   return loading ? (
     <main className="splash" role="status">
-      <Brand />
+      <Brand interactive={false} />
       Carregando acesso…
     </main>
   ) : a ? (

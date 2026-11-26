@@ -27,7 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from . import catalog, coverage, vra
+from . import catalog, coverage, crew_directory, vra
 from .domain import EPOCH, KINDS, RULES, active, compare, duties, overview, stamp
 from .optimizer import affected_legs, solve
 from .store import (
@@ -613,6 +613,32 @@ def load_records(b: Import, u=Depends(manager)):
         return dict(
             count=len(good), preview=good[:5], errors=errors, confirmed=b.confirm
         )
+
+
+class CrewFile(BaseModel):
+    content: str = Field(min_length=1, max_length=2000000)
+    confirm: bool = False
+
+
+@app.get("/api/crew-directory")
+def list_crew_directory(q: str = Query("", max_length=120), page: int = Query(1, ge=1, le=1000000),
+                        u=Depends(manager)):
+    with db() as con:
+        return crew_directory.listing(con, q.strip(), page)
+
+
+@app.post("/api/crew-directory/import")
+def import_crew_directory(b: CrewFile, u=Depends(manager)):
+    with db() as con:
+        try:
+            result = crew_directory.import_file(con, b.content, b.confirm)
+        except ValueError as e:
+            reject(str(e))
+        if b.confirm and result["new"]:
+            audit(con, u["email"], "Importação de tripulantes",
+                  f"{result['new']} incluídos no pré-cadastro.",
+                  {"origem": "TXT", "incluídos": result["new"], "existentes": result["existing"]})
+        return result
 
 
 class Event(BaseModel):

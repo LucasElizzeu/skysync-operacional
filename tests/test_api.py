@@ -78,6 +78,35 @@ def test_historico_vra_e_cadastro_do_txt(clients):
     assert reader.get("/api/vra/voos").status_code == 401
 
 
+def test_pre_cadastro_txt_transacional_e_privado(clients):
+    manager, reader = clients
+    path = "/api/crew-directory"
+    header = "ID | Nome | Sobrenome | Cargo | Base | Status"
+    one = "0001 | Maria | Araújo | Comandante | MAO | Disponível"
+    two = "0002 | Luís | Ribeiro | Tripulante de Cabine | GRU | Reserva"
+    content = "\n".join(["\ufeffBase de teste", header, "----+----", one, two, "", "RESUMO POR CARGO", "TOTAL: 2"])
+
+    def load(text, confirm=True):
+        return manager.post(path + "/import", json={"content": text, "confirm": confirm})
+
+    assert reader.get(path).status_code == 403
+    assert reader.post(path + "/import", json={"content": content, "confirm": True}).status_code == 403
+    before = manager.get("/api/dashboard").json()["revision"]
+    assert load(content, False).json() == {"total": 2, "new": 2, "existing": 0,
+                                          "status": {"Disponível": 1, "Reserva": 1}}
+    assert manager.get(path).json()["total"] == 0
+    for invalid in (two.replace("GRU", "XXX"), one, two.replace("Reserva", "Sem status"), "registro inválido"):
+        assert load("\n".join((header, one, invalid))).status_code == 422
+        assert manager.get(path).json()["total"] == 0
+    assert load(content).json()["new"] == 2
+    assert load(content).json()["existing"] == 2
+    assert load(header + "\n" + two.replace("0002", "0003") + "\n" + one.replace("Maria", "Joana")).status_code == 422
+    assert manager.get(path).json()["total"] == 2
+    result = manager.get(path, params={"q": "Araújo"}).json()["items"][0]
+    assert result["id"] == "0001" and result["base"] == "MAO"
+    assert manager.get("/api/dashboard").json()["revision"] == before
+
+
 def closure(m):
     rev = m.get("/api/dashboard").json()["revision"]
     body = dict(

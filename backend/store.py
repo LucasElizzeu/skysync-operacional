@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 from .coverage import extend_airports, install_reference
 from .domain import RULES, seed
 from . import vra
+from .crew_directory import SCHEMA as crew_directory_schema
 
 
 @contextmanager
@@ -60,6 +61,7 @@ def init():
                        ON CONFLICT(id) DO NOTHING""", (secrets.token_urlsafe(24),))
         install_reference(con)
         vra.install(con)
+        con.execute(crew_directory_schema)
         for table in ("auditlog", "versions"):
             con.execute(
                 f"CREATE OR REPLACE TRIGGER immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON {table} FOR EACH STATEMENT EXECUTE FUNCTION protect_log()"
