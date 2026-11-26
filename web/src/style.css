@@ -165,12 +165,43 @@ button svg {
   align-items: center;
 }
 .brand {
+  --radar-size: 38px;
   gap: 10px;
   font-weight: 780;
   font-size: 1.75rem;
   line-height: 1;
   letter-spacing: -0.065em;
   color: var(--ink);
+}
+.brand img,
+.brand-radar {
+  width: var(--radar-size);
+  height: var(--radar-size);
+}
+.brand-radar {
+  display: none;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+}
+.brand-radar svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+@keyframes radar-sweep {
+  to { transform: rotate(1turn); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .brand-interactive > img { display: none; }
+  .brand-radar { display: block; }
+  .radar-sweep {
+    transform-box: view-box;
+    transform-origin: center;
+    animation: radar-sweep 6s linear infinite;
+  }
 }
 .brand-accent {
   color: var(--teal);
@@ -1317,11 +1348,8 @@ dialog::backdrop {
     min-width: 500px;
   }
   .brand {
+    --radar-size: 32px;
     font-size: 1.55rem;
-  }
-  .brand img {
-    width: 32px;
-    height: 32px;
   }
   .landing-foot span {
     font-size: 0.75rem;

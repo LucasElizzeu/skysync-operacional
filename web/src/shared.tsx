@@ -107,10 +107,29 @@ export function Feedback({
     </div>
   ) : null;
 }
-export function Brand() {
+export function Brand({ interactive = true }: { interactive?: boolean }) {
+  const [paused, setPaused] = useState(
+    () => localStorage.getItem("skysync-radar-paused") === "1",
+  );
+  const action = paused ? "Retomar animação do radar" : "Pausar animação do radar";
+  function toggleRadar() {
+    const next = !paused;
+    setPaused(next);
+    localStorage.setItem("skysync-radar-paused", next ? "1" : "0");
+  }
   return (
-    <div className="brand">
+    <div className={interactive ? "brand brand-interactive" : "brand"}>
       <img src="/marca.svg" width="38" height="38" alt="" />
+      {interactive && (
+        <button type="button" className="brand-radar" onClick={toggleRadar}
+          aria-label={action} title={action}>
+          <svg viewBox="0 0 44 44" aria-hidden="true" focusable="false">
+            <use href="/marca.svg#mostrador" />
+            <use href="/marca.svg#feixe" className="radar-sweep"
+              style={{ animationPlayState: paused ? "paused" : "running" }} />
+          </svg>
+        </button>
+      )}
       <span>
         Sky<span className="brand-accent">Sync</span>
       </span>
