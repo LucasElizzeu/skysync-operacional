@@ -1,0 +1,44 @@
+name: Verificar semanas da ANAC
+on:
+  schedule:
+    - cron: "17 11 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/consultar-anac.yml"]
+permissions: {}
+concurrency:
+  group: verificar-semanas-anac
+  cancel-in-progress: false
+jobs:
+  consultar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Acordar o serviço e conferir a última consulta à ANAC
+        shell: python
+        run: |
+          import json
+          import time
+          from datetime import datetime, timedelta, timezone
+          from urllib.error import URLError
+          from urllib.request import urlopen
+
+          url = "https://skysync-operacional.onrender.com/api/vra/sync-status"
+          deadline = time.monotonic() + 600
+          while time.monotonic() < deadline:
+              try:
+                  with urlopen(url, timeout=45) as response:
+                      state = json.load(response)
+                  print(state, flush=True)
+                  if state.get("checked"):
+                      elapsed = datetime.now(timezone.utc) - datetime.fromisoformat(state["checked"])
+                      if elapsed < timedelta(hours=24) and state["status"] in ("em_dia", "aguardando_anac"):
+                          break
+                      if elapsed < timedelta(hours=2) and state["status"] == "falha":
+                          raise RuntimeError("Falha registrada na consulta ao VRA.")
+              except (URLError, TimeoutError, ValueError) as error:
+                  print(type(error).__name__, flush=True)
+              time.sleep(20)
+          else:
+              raise RuntimeError("Sem confirmação recente do importador no Render.")

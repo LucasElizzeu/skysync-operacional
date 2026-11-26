@@ -132,8 +132,7 @@ export function Login({
               <span>brasileira.</span>
             </h2>
             <p>
-              Voos registrados pela ANAC entre os aeroportos do cadastro, de 21
-              a 27 de setembro de 2026.
+              Voos registrados pela ANAC entre os aeroportos do cadastro na semana mais recente disponível.
             </p>
           </div>
           <div className="map-art">
@@ -151,7 +150,7 @@ export function Login({
                 [referenceInfo?.airports.length ?? "…", "No cadastro"],
                 [referenceInfo?.active_airports ?? "…", "Com voos realizados"],
                 [
-                  referenceInfo ? fmt(referenceInfo.counts.REALIZADO) : "…",
+                  referenceInfo ? fmt(referenceInfo.counts.REALIZADO ?? 0) : "…",
                   "Etapas realizadas",
                 ],
               ].map(([n, t]) => (
@@ -164,7 +163,7 @@ export function Login({
             <small className="map-source">
               {referenceInfo && (
                 <a href={referenceInfo.source}>
-                  ANAC · Voo Regular Ativo · {period}
+                  ANAC · Voo Regular Ativo · {period(referenceInfo.start)}
                 </a>
               )}
             </small>
@@ -359,8 +358,8 @@ export function Login({
                 <WeekMap info={referenceInfo} />
                 <p>
                   {referenceInfo.airports.length} aeroportos ·{" "}
-                  {fmt(referenceInfo.counts.REALIZADO)} etapas realizadas ·{" "}
-                  {period}
+                  {fmt(referenceInfo.counts.REALIZADO ?? 0)} etapas realizadas ·{" "}
+                  {period(referenceInfo.start)}
                 </p>
               </>
             )}

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, Feedback, message, Modal, Pager, Table, useData, type Rec } from "./shared";
-import { fmt } from "./history";
+import { fmt, period } from "./history";
 
 const moment = (stamp: string | null) => stamp
   ? stamp.slice(8, 10) + "/" + stamp.slice(5, 7) + " " + stamp.slice(11, 16)
@@ -42,6 +42,7 @@ export function ProposedRoster({ manager }: { manager: boolean }) {
     <p>Os trechos e horários realizados vêm do histórico VRA da ANAC. As equipes são uma proposta de planejamento do SkySync.</p>
     <Feedback>{calcError}</Feedback><Feedback ok>{notice}</Feedback>
     {summary && <>
+      <p>Semana da proposta · {period(summary.start)}</p>
       <p><strong>{fmt(summary.assigned)} etapas com equipe</strong> de {fmt(summary.performed)} realizadas.
         {" "}{fmt(summary.uncovered)} ficaram sem equipe. As {fmt(summary.cancelled)} canceladas ficam fora da distribuição.</p>
       <p>{fmt(summary.used)} de {fmt(summary.participants)} pessoas receberam trechos, incluindo {fmt(summary.reserves_used)} da reserva.</p>

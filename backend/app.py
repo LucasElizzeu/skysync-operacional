@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import hmac
 import json
@@ -6,7 +7,7 @@ import os
 import re
 import secrets
 from collections import Counter
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import date
 from pathlib import Path
 from typing import Literal
@@ -27,7 +28,7 @@ from fastapi.staticfiles import StaticFiles
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from . import catalog, coverage, crew_directory, vra, vra_proposal
+from . import catalog, coverage, crew_directory, vra, vra_proposal, vra_sync
 from .domain import EPOCH, KINDS, RULES, active, compare, duties, overview, stamp
 from .optimizer import affected_legs, solve
 from .store import (
@@ -47,7 +48,16 @@ from .validator import validate
 @asynccontextmanager
 async def lifespan(app):
     init()
-    yield
+    worker = None
+    if os.getenv("RENDER") == "true" or os.getenv("SKYSYNC_AUTO_VRA") == "1":
+        worker = asyncio.create_task(vra_sync.run())
+    try:
+        yield
+    finally:
+        if worker:
+            worker.cancel()
+            with suppress(asyncio.CancelledError):
+                await worker
 
 
 app = FastAPI(
@@ -216,7 +226,7 @@ def logout(req: Request, res: Response):
 
 
 @app.get("/api/dashboard")
-def dashboard(u=Depends(user)):
+def dashboard(week: date | None = None, u=Depends(user)):
     with db() as con:
         s = state(con)
         data = published(con, s["version"])
@@ -289,25 +299,41 @@ def dashboard(u=Depends(user)):
                 for (a, b), n in sorted(routes.items())
             ],
             airports=in_week,
-            vra=vra.summary(con),
+            vra=week_info(con,week),
             coverage=meta,
             epoch=EPOCH.isoformat(),
         )
 
 
+def week_info(con, week):
+    info = vra.summary(con,week)
+    if info is None:
+        reject("Semana indisponível no histórico.",404)
+    return info
+
+
 @app.get("/api/vra/info")
-def vra_info():
+def vra_info(week: date | None = None):
     with db() as con:
-        return {**vra.summary(con), "demo_credentials": not public_deployment()}
+        return {**week_info(con,week), "demo_credentials": not public_deployment()}
+
+
+@app.get("/api/vra/sync-status")
+def vra_sync_status():
+    with db() as con:
+        return con.execute("SELECT checked,status,next_week FROM vra_sync WHERE id=1").fetchone()
 
 
 @app.get("/api/vra/voos")
 def vra_voos(day: date | None = None, airport: str = "", company: str = "", status: str = "",
              number: str = "", page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=100),
-             u=Depends(user)):
+             week: date | None = None, u=Depends(user)):
     with db() as con:
-        return vra.flights(con, day, airport.upper(), company.upper(), status.upper(),
-                           number.strip(), page, size)
+        result = vra.flights(con, day, airport.upper(), company.upper(), status.upper(),
+                             number.strip(), page, size, week)
+        if result is None:
+            reject("Semana indisponível no histórico.",404)
+        return result
 
 
 @app.get("/api/coverage-info")

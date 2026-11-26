@@ -78,6 +78,68 @@ def test_historico_vra_e_cadastro_do_txt(clients):
     assert reader.get("/api/vra/voos").status_code == 401
 
 
+def test_importacao_automatica_semanas_e_historico(clients, tmp_path):
+    import csv
+    import hashlib
+    from datetime import date, timedelta
+    from backend import vra_sync
+    from backend.anac_week import HEADER, month_url
+    from backend.store import db
+    _, reader = clients
+    start = date(2026,9,28)
+    today = date(2026,10,12)
+    def release(month, days):
+        path = tmp_path / f"{month}.csv"
+        with path.open("w",encoding="utf8",newline="") as f:
+            f.write("Atualizado em: 2026-11-01\n")
+            writer = csv.writer(f,delimiter=";")
+            writer.writerow(HEADER)
+            for day in days:
+                writer.writerow(["TST","051","0","N","SBEG","SBBR",f"{day} 08:00:00",f"{day} 08:02:00",
+                                 f"{day} 11:00:00",f"{day} 11:05:00","REALIZADO",""])
+        return path,month_url(month),hashlib.sha256(path.read_bytes()).hexdigest()
+    sep, octo = date(2026,9,1),date(2026,10,1)
+    files = {sep:release(sep,[start+timedelta(days=i) for i in range(3)])}
+    def fetch(month,directory):
+        # Um segundo processo não pode começar outra importação durante esta.
+        vra_sync.sync_once(today,lambda *args:pytest.fail("Importadores concorrentes"))
+        item = files.get(month)
+        if item:
+            from shutil import copyfile
+            target = directory/item[0].name
+            copyfile(item[0],target)
+            return target,*item[1:]
+    def check_again():
+        with db() as con:
+            con.execute("UPDATE vra_sync SET due=now()")
+        vra_sync.sync_once(today,fetch)
+    check_again()
+    info = reader.get("/api/vra/info").json()
+    assert info["weeks"] == ["2026-09-21"] and info["sync"]["status"]=="aguardando_anac"
+    files[octo] = release(octo,[octo])
+    check_again()
+    assert reader.get("/api/vra/sync-status").json()["status"]=="falha"
+    assert reader.get("/api/vra/info").json()["weeks"]==["2026-09-21"]
+    files[octo] = release(octo,[octo+timedelta(days=i) for i in range(11)])
+    check_again()
+    info = reader.get("/api/vra/info").json()
+    assert info["weeks"] == ["2026-10-05","2026-09-28","2026-09-21"]
+    assert info["sync"]["status"]=="em_dia" and info["start"]==info["weeks"][0]
+    crossed = reader.get("/api/vra/info?week=2026-09-28").json()
+    assert len(crossed["sources"])==2 and crossed["flights"]==7 and len(crossed["days"])==7
+    assert reader.get("/api/dashboard?week=2026-09-28").json()["vra"]["start"]==crossed["start"]
+    hits = reader.get("/api/vra/voos?week=2026-09-28&airport=MAO&day=2026-10-01&company=TST").json()
+    assert hits["total"]==1 and hits["items"][0]["number"]=="051" and "records" not in hits["items"][0]
+    assert reader.get("/api/vra/voos").json()["total"]==7
+    assert reader.get("/api/vra/voos?week=2026-09-21").json()["total"]==16291
+    assert reader.get("/api/vra/info?week=2026-10-12").status_code==404
+    assert reader.get("/api/vra/voos?week=2026-10-12").status_code==404
+    check_again()
+    with db() as con:
+        assert con.execute("SELECT count(*) AS n FROM vra_week_days").fetchone()["n"]==14
+        assert con.execute("SELECT count(*) AS n FROM vra_proposal_legs").fetchone()["n"]==0
+
+
 def test_pre_cadastro_txt_transacional_e_privado(clients):
     manager, reader = clients
     path = "/api/crew-directory"

@@ -10,7 +10,12 @@ import {
 } from "lucide-react";
 import { Feedback, Pager, Table, useData, type Rec } from "./shared";
 
-export const period = "21–27 set 2026";
+export function period(start?: string) {
+  if (!start) return "…";
+  const end = new Date(start + "T00:00:00Z");
+  end.setUTCDate(end.getUTCDate() + 6);
+  return dateBR(start) + " a " + dateBR(end.toISOString());
+}
 export const fmt = (n: number) => n.toLocaleString("pt-BR");
 const regions = ["Norte", "Nordeste", "Centro-Oeste", "Sudeste", "Sul"];
 const hubs = ["MAO", "BEL", "BSB", "REC", "GRU", "POA"];
@@ -125,7 +130,11 @@ function Source({ info }: { info: Rec }) {
     <p className="vra-source">
       Etapas com origem e destino no cadastro. A semana segue a partida prevista
       ou, quando ausente, a partida realizada. Horários de Brasília.{" "}
-      <a href={info.source}>Arquivo mensal da ANAC · {dateBR(info.updated)}</a>
+      {(info.sources ?? [{url:info.source,updated:info.updated}]).map((s:Rec) =>
+        <span key={s.url}><a href={s.url}>Arquivo da ANAC{s.month ? " · " + s.month : ""} · {dateBR(s.updated)}</a>{" "}</span>)}
+      {info.sync?.checked && <><br />Última consulta à ANAC em {new Date(info.sync.checked).toLocaleDateString("pt-BR",{timeZone:"America/Manaus"})}.
+        {info.sync.status === "aguardando_anac" && " Aguardando os dados da semana de " + period(info.sync.next_week) + "."}
+        {info.sync.status === "falha" && " A atualização será tentada novamente."}</>}
     </p>
   );
 }
@@ -133,7 +142,7 @@ function Source({ info }: { info: Rec }) {
 export function Overview({ d, go }: { d: Rec; go: (p: string) => void }) {
   const info = d.vra;
   const stats = [
-    [Plane, fmt(info.counts.REALIZADO), "Etapas realizadas"],
+    [Plane, fmt(info.counts.REALIZADO ?? 0), "Etapas realizadas"],
     [CircleX, fmt(info.counts.CANCELADO ?? 0), "Etapas canceladas"],
     [MapPin, fmt(info.active_airports), "Aeroportos com voos realizados"],
     [Waypoints, fmt(info.routes.length), "Trechos direcionais realizados"],
@@ -159,7 +168,7 @@ export function Overview({ d, go }: { d: Rec; go: (p: string) => void }) {
             </span>
             <h2>Malha aérea brasileira</h2>
             <small>
-              {info.airports.length} aeroportos no cadastro · {period}
+              {info.airports.length} aeroportos no cadastro · {period(info.start)}
             </small>
           </div>
           <WeekMap info={info} />
@@ -389,7 +398,7 @@ export function Flights({ info }: { info: Rec }) {
     change({ ...filters, [key]: v });
     set(1);
   };
-  const query = new URLSearchParams({ page: String(page) });
+  const query = new URLSearchParams({ page: String(page), week: info.start });
   for (const [key, value] of Object.entries(filters)) {
     if (value) query.set(key, value);
   }

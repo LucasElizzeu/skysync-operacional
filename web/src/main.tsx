@@ -75,6 +75,7 @@ function Console({
     [menu, open] = useState(false),
     [inviteOpen, setInviteOpen] = useState(false),
     [tick, inc] = useState(0),
+    [week, setWeek] = useState(""),
     [kind, cad] = useState("airports"),
     [err, setErr] = useState("");
   const titleRef = useRef<HTMLHeadingElement>(null),
@@ -82,7 +83,7 @@ function Console({
   const [d, store] = useState<Rec | null>(null);
   useEffect(() => {
     let live = true;
-    api("dashboard")
+    api(week ? "dashboard?week=" + week : "dashboard")
       .then((x) => {
         if (live) {
           store(x);
@@ -93,7 +94,7 @@ function Console({
     return () => {
       live = false;
     };
-  }, [tick]);
+  }, [tick,week]);
   useEffect(() => {
     const listen = () => {
       setPage(location.hash.slice(1) || "painel");
@@ -219,24 +220,28 @@ function Console({
                 {name}
               </h1>
             </div>
-            {page !== "tripulantes" && <span className="date-chip">
+            {["painel","malha","cobertura","voos"].includes(page) ? d && (
+              <label className="field">Semana da ANAC
+                <select value={week || d.vra.start} onChange={e=>setWeek(e.target.value)}>
+                  {d.vra.weeks.map((s:string)=><option value={s} key={s}>{period(s)}</option>)}
+                </select>
+              </label>
+            ) : !["tripulantes","escala-proposta"].includes(page) && <span className="date-chip">
               <CalendarDays size={15} />
-              {["painel", "malha", "cobertura", "voos", "escala-proposta"].includes(page)
-                ? period
-                : "23–29 nov 2026"}
+              23–29 nov 2026
             </span>}
           </div>
           <Feedback>{err}</Feedback>
           {!found ? (
             <Feedback>Este módulo exige acesso como Gestor.</Feedback>
-          ) : !d ? (
-            <p role="status">Carregando a operação…</p>
+          ) : !d || (week && week !== d.vra.start && ["painel","malha","cobertura","voos"].includes(page)) ? (
+            !err && <p role="status">Carregando a operação…</p>
           ) : (
             <>
               {page === "painel" && <Overview d={d} go={go} />}{" "}
-              {page === "malha" && <Network info={d.vra} />}
-              {page === "cobertura" && <Airports info={d.vra} />}
-              {page === "voos" && <Flights info={d.vra} />}
+              {page === "malha" && <Network key={d.vra.start} info={d.vra} />}
+              {page === "cobertura" && <Airports key={d.vra.start} info={d.vra} />}
+              {page === "voos" && <Flights key={d.vra.start} info={d.vra} />}
               {page === "escala-proposta" && <ProposedRoster manager={manager} />}
               {page === "tripulantes" && <CrewDirectory airports={d.vra.airports} />}
               {page === "cadastros" && (
