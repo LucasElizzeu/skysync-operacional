@@ -107,6 +107,26 @@ def test_pre_cadastro_txt_transacional_e_privado(clients):
     assert manager.get("/api/dashboard").json()["revision"] == before
 
 
+def test_privacidade_da_escala_proposta(clients):
+    from backend.store import db
+    manager, reader = clients
+    path = "/api/vra-proposal"
+    assert reader.get(path).json()["summary"] is None
+    with db() as con:
+        con.execute("""INSERT INTO crew_directory VALUES ('0001','Ana','Silva','Comandante','MAO','Reserva')""")
+        con.execute("""INSERT INTO vra_proposal_summary(id,summary) VALUES (1,'{"used":1}')""")
+        con.execute("""INSERT INTO vra_proposal_legs VALUES
+                    (1,'2026-09-21','AAA','01','MAO','BEL',NULL,NULL,ARRAY['0001']),
+                    (2,'2026-09-21','AAA','02','BEL','MAO',NULL,NULL,ARRAY[]::text[])""")
+    assert reader.get(path,params={"member":"0001"}).status_code == 403
+    covered = reader.get(path).json()
+    assert covered["total"] == 1 and covered["items"][0]["seats"] == 1
+    assert "crew" not in covered["items"][0] and "0001" not in str(covered)
+    assert reader.get(path,params={"scope":"uncovered"}).json()["items"][0]["id"] == 2
+    result = manager.get(path,params={"member":"0001","airport":"mao"}).json()
+    assert result["total"] == 1 and result["items"][0]["crew"][0]["role"] == "Comandante"
+
+
 def closure(m):
     rev = m.get("/api/dashboard").json()["revision"]
     body = dict(

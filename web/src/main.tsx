@@ -30,6 +30,7 @@ import { Airports, Flights, Network, Overview, period } from "./history";
 import { MapPin } from "lucide-react";
 import { Published, Records } from "./catalog";
 import { CrewDirectory } from "./crew-directory";
+import { ProposedRoster } from "./proposed-roster";
 import { Audit, Events, Planning } from "./operations";
 import "./style.css";
 
@@ -38,6 +39,7 @@ const pages = [
   { id: "malha", name: "Malha aérea", icon: Waypoints },
   { id: "cobertura", name: "Aeroportos", icon: MapPin },
   { id: "voos", name: "Voos", icon: Plane },
+  { id: "escala-proposta", name: "Escala proposta", icon: ClipboardList },
   { id: "escalas", name: "Escalas do TCC", icon: CalendarDays },
   { id: "disrupcoes", name: "Disrupções", icon: RadioTower },
   { id: "cadastros", name: "Cadastros do TCC", icon: Database, private: true },
@@ -181,7 +183,7 @@ function Console({
             </span>
           </div>
           <div className="actionrow">
-            {["painel", "malha", "cobertura", "voos"].includes(page) ? (
+            {page === "escala-proposta" ? <span className="badge">Planejamento SkySync</span> : ["painel", "malha", "cobertura", "voos"].includes(page) ? (
               <span className="badge">Histórico ANAC</span>
             ) : (
               <span className="badge">Cenário do TCC</span>
@@ -217,7 +219,7 @@ function Console({
             </div>
             <span className="date-chip">
               <CalendarDays size={15} />
-              {["painel", "malha", "cobertura", "voos"].includes(page)
+              {["painel", "malha", "cobertura", "voos", "escala-proposta"].includes(page)
                 ? period
                 : "23–29 nov 2026"}
             </span>
@@ -233,6 +235,7 @@ function Console({
               {page === "malha" && <Network info={d.vra} />}
               {page === "cobertura" && <Airports info={d.vra} />}
               {page === "voos" && <Flights info={d.vra} />}
+              {page === "escala-proposta" && <ProposedRoster manager={manager} />}
               {page === "cadastros" && (
                 <>
                   <div className="section-row">
@@ -415,7 +418,8 @@ function App() {
       dark={dark}
       toggle={toggle}
       onLogin={(u) => {
-        history.replaceState(null, "", location.pathname);
+        const target = pages.find(p => "#" + p.id === location.hash && (!p.private || u.role === "Gestor"));
+        history.replaceState(null, "", location.pathname + (target ? "#" + target.id : ""));
         set(u);
       }}
     />

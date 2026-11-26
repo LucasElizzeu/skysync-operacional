@@ -27,7 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from . import catalog, coverage, crew_directory, vra
+from . import catalog, coverage, crew_directory, vra, vra_proposal
 from .domain import EPOCH, KINDS, RULES, active, compare, duties, overview, stamp
 from .optimizer import affected_legs, solve
 from .store import (
@@ -635,10 +635,22 @@ def import_crew_directory(b: CrewFile, u=Depends(manager)):
         except ValueError as e:
             reject(str(e))
         if b.confirm and result["new"]:
+            vra_proposal.prepare(con)
             audit(con, u["email"], "Importação de tripulantes",
                   f"{result['new']} incluídos no pré-cadastro.",
                   {"origem": "TXT", "incluídos": result["new"], "existentes": result["existing"]})
         return result
+
+
+@app.get("/api/vra-proposal")
+def proposed_roster(scope: Literal["all", "assigned", "uncovered"] = "assigned",
+                    airport: str = Query("", max_length=3), member: str = Query("", max_length=20),
+                    page: int = Query(1, ge=1, le=1000000), u=Depends(user)):
+    is_manager = u["role"] == "Gestor"
+    if member and not is_manager:
+        reject("A consulta por matrícula exige o perfil Gestor.", 403)
+    with db() as con:
+        return vra_proposal.listing(con, scope, airport.strip().upper(), page, is_manager, member.strip())
 
 
 class Event(BaseModel):

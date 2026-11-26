@@ -94,6 +94,14 @@ O recorte acadêmico usa tripulação simples, jatos domésticos, operação diu
 
 ## Importações
 
+### Escala proposta sobre os voos da ANAC
+
+Em **Escala proposta**, consulte a distribuição acadêmica do lote de 900 tripulantes nas etapas realizadas de 21 a 27 de setembro de 2026. O módulo exibe a cobertura e permite filtrar por aeroporto e por etapas com ou sem equipe. O Gestor também pode consultar por matrícula e abrir os seis integrantes de uma equipe. O Leitor vê apenas a quantidade por voo.
+
+Cada rotação usa duas etapas da mesma companhia com retorno à base. A distribuição usa os horários realizados, compõe a equipe com um comandante, um copiloto e quatro profissionais de cabine e dá prioridade a quem recebeu menos jornadas. O lote e o histórico são identificados por suas assinaturas SHA-256. A proposta fica armazenada no PostgreSQL e a tabela preserva inclusive as etapas realizadas que ficaram sem equipe. A operadora é a fonte necessária para confirmar as alocações efetivamente cumpridas.
+
+### Carga de arquivos
+
 No perfil Gestor, abra **Cadastros do TCC → Pré-cadastro (TXT)**, selecione o arquivo, use **Validar TXT** e confira as contagens antes de **Confirmar importação**. O pré-cadastro conserva matrícula (com zeros iniciais), nome, sobrenome, cargo, base e status. Reenviar registros idênticos mantém uma linha por matrícula. Dados diferentes para uma matrícula existente exigem conferência. A inclusão no planejamento depende de habilitações e histórico de jornada.
 
 Em **Cadastros do TCC → Importar**, escolha aeroportos, voos, tripulantes ou escalas, selecione CSV ou JSON e use **Usar exemplo** para ver o formato. Arquivos CSV usam vírgula como separador e cabeçalho na primeira linha. Listas e objetos em campos CSV usam JSON, com o escape padrão de aspas de CSV. JSON usa uma lista de objetos.
@@ -116,7 +124,7 @@ A memória é a maior RSS amostrada no processo durante o cálculo. A energia re
 
 ## Verificação e desenvolvimento
 
-Os 29 testes de cadastro, permissões, regras, malha, cobertura, semana da ANAC e API passaram com PostgreSQL. Os casos incluem troca indevida de perfil, escrita recusada ao Leitor, proteção dos dados individuais, exportações, ajuste inválido, timeout, proposta desatualizada e falha de auditoria que força a reversão integral da publicação.
+Os 31 testes de cadastro, permissões, regras, malha, cobertura, semana da ANAC e API passaram com PostgreSQL. Os casos incluem troca indevida de perfil, escrita recusada ao Leitor, proteção dos dados individuais, exportações, ajuste inválido, timeout, proposta desatualizada e falha de auditoria que força a reversão integral da publicação.
 
 Na versão anterior à integração VRA, o fluxo do fechamento foi percorrido no Chromium com teclado e viewport de 390 × 844. O teste abriu a publicação com outra conta, pesquisou SS1000 e consultou as evidências de um aeródromo com carga. O teste de interface registrou zero erros JavaScript e zero violações detectadas por axe-core nas sete combinações de tela e tema examinadas. Esse ensaio automatizado cobre parte dos critérios WCAG 2.2 AA. A avaliação com leitores de tela reais e a pesquisa de usabilidade SUS continuam abertas.
 
