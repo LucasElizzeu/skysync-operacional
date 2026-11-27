@@ -5,12 +5,12 @@ from datetime import date
 
 from psycopg.types.json import Jsonb
 
-from .crew_directory import COLUMNS
+from .crew_directory import COLUMNS, PUBLIC_COLUMNS
 from .crew_rotations import plan, weekly_capacity
 
 START = date(2026, 9, 21)
 END = date(2026, 9, 27)
-ALGORITHM_VERSION = 2
+ALGORITHM_VERSION = 3
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS vra_proposal_summary (
         id int PRIMARY KEY CHECK (id=1), summary jsonb NOT NULL, created timestamptz NOT NULL DEFAULT now());
@@ -40,7 +40,7 @@ def prepare(con, refresh=False):
     people = con.execute("SELECT * FROM crew_directory ORDER BY id").fetchall()
     if not people:
         return None
-    digest = hashlib.sha256("\n".join("|".join(p[k] for k in COLUMNS) for p in people).encode()).hexdigest()
+    digest = hashlib.sha256("\n".join("|".join(p[k] or "" for k in COLUMNS) for p in people).encode()).hexdigest()
     if previous.get("algorithm") == ALGORITHM_VERSION and previous.get("crew_sha256") == digest:
         return previous
     if saved:
@@ -111,7 +111,7 @@ def listing(con, scope, airport, page, manager, member):
                         + " ORDER BY day,dep,id LIMIT 20 OFFSET %s", [*args,(page-1)*20]).fetchall()
     if manager:
         ids = sorted({cid for f in items for cid in f["crew"]})
-        persons = {p["id"]: p for p in con.execute("SELECT * FROM crew_directory WHERE id=ANY(%s)", (ids,))}
+        persons = {p["id"]: p for p in con.execute(f"SELECT {PUBLIC_COLUMNS} FROM crew_directory WHERE id=ANY(%s)", (ids,))}
         for f in items:
             f["crew"] = [persons[cid] for cid in f["crew"]]
     return dict(summary=snapshot["summary"], items=items, total=total)

@@ -2,16 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Activity,
-  CalendarDays,
   ChevronRight,
   ClipboardList,
-  Database,
-  GitBranch,
   LayoutDashboard,
   LogOut,
   Menu,
   Plane,
-  RadioTower,
   ShieldCheck,
   Users,
   Waypoints,
@@ -26,14 +22,15 @@ import {
   type Account,
   type Rec,
 } from "./shared";
+import { PersonalRoster } from "./personal";
 import { Login } from "./login";
 import { Airports, Flights, Network, Overview, period } from "./history";
 import { MapPin } from "lucide-react";
-import { Published, Records } from "./catalog";
 import { CrewDirectory } from "./crew-directory";
 import { ProposedRoster } from "./proposed-roster";
-import { Audit, Events, Planning } from "./operations";
+import { Audit } from "./operations";
 import "./style.css";
+import "./navy.css";
 
 const pages = [
   { id: "painel", name: "Painel operacional", icon: LayoutDashboard },
@@ -42,41 +39,21 @@ const pages = [
   { id: "voos", name: "Voos", icon: Plane },
   { id: "escala-proposta", name: "Escala proposta", icon: ClipboardList },
   { id: "tripulantes", name: "Tripulantes", icon: Users, private: true },
-  { id: "escalas", name: "Escalas do TCC", icon: CalendarDays },
-  { id: "disrupcoes", name: "Disrupções", icon: RadioTower },
-  { id: "cadastros", name: "Cadastros do TCC", icon: Database, private: true },
-  {
-    id: "replanejamento",
-    name: "Replanejamento",
-    icon: GitBranch,
-    private: true,
-  },
-  {
-    id: "conformidade",
-    name: "Conformidade",
-    icon: ShieldCheck,
-    private: true,
-  },
   { id: "auditoria", name: "Auditoria", icon: ClipboardList, private: true },
 ];
 function Console({
   a,
-  dark,
-  toggle,
   logout,
 }: {
   a: Account;
-  dark: boolean;
-  toggle: () => void;
   logout: () => void;
 }) {
   const manager = a.role === "Gestor",
     [page, setPage] = useState(location.hash.slice(1) || "painel"),
     [menu, open] = useState(false),
     [inviteOpen, setInviteOpen] = useState(false),
-    [tick, inc] = useState(0),
+    
     [week, setWeek] = useState(""),
-    [kind, cad] = useState("airports"),
     [err, setErr] = useState("");
   const titleRef = useRef<HTMLHeadingElement>(null),
     menuButton = useRef<HTMLButtonElement>(null);
@@ -94,7 +71,7 @@ function Console({
     return () => {
       live = false;
     };
-  }, [tick,week]);
+  }, [week]);
   useEffect(() => {
     const listen = () => {
       setPage(location.hash.slice(1) || "painel");
@@ -110,15 +87,14 @@ function Console({
   const go = (v: string) => {
       location.hash = v;
       open(false);
-    },
-    refresh = () => inc((x) => x + 1);
+    };
   const allowed = pages.filter((p) => manager || !p.private),
     found = allowed.find((p) => p.id === page),
     name =
       page === "disrupcoes" && !manager
         ? "Alertas"
         : found?.name || "Acesso restrito";
-  const props = { manager, tick, refresh, revision: d?.revision || 0 };
+
   useEffect(() => {
     document.title = name + " · SkySync";
   }, [name]);
@@ -189,9 +165,9 @@ function Console({
             {["escala-proposta","tripulantes"].includes(page) ? <span className="badge">Planejamento SkySync</span> : ["painel", "malha", "cobertura", "voos"].includes(page) ? (
               <span className="badge">Histórico ANAC</span>
             ) : (
-              <span className="badge">Cenário do TCC</span>
+              <span className="badge">Gestão de escalas</span>
             )}
-            <Theme dark={dark} toggle={toggle} />
+            <Theme />
             <span className="profile">
               <ShieldCheck size={15} /> Perfil {a.role}
             </span>
@@ -226,10 +202,7 @@ function Console({
                   {d.vra.weeks.map((s:string)=><option value={s} key={s}>{period(s)}</option>)}
                 </select>
               </label>
-            ) : !["tripulantes","escala-proposta"].includes(page) && <span className="date-chip">
-              <CalendarDays size={15} />
-              23–29 nov 2026
-            </span>}
+            ) : null}
           </div>
           <Feedback>{err}</Feedback>
           {!found ? (
@@ -244,59 +217,9 @@ function Console({
               {page === "voos" && <Flights key={d.vra.start} info={d.vra} />}
               {page === "escala-proposta" && <ProposedRoster manager={manager} />}
               {page === "tripulantes" && <CrewDirectory airports={d.vra.airports} />}
-              {page === "cadastros" && (
-                <>
-                  <div className="section-row">
-                    <h2>Cadastros do cenário</h2>
-                    <button
-                      className="btn subtle"
-                      onClick={() => setInviteOpen(true)}
-                    >
-                      Convidar gestor
-                    </button>
-                  </div>
-                  {inviteOpen && (
-                    <ManagerInvitation close={() => setInviteOpen(false)} />
-                  )}
-                  <div className="tabs" aria-label="Tipo de cadastro">
-                    {[
-                      ["airports", "Aeroportos"],
-                      ["flights", "Voos"],
-                      ["crew", "Tripulantes do cenário"],
-                    ].map(([k, t]) => (
-                      <button
-                        className={kind === k ? "active" : ""}
-                        key={k}
-                        aria-pressed={kind === k}
-                        onClick={() => cad(k)}
-                      >
-                        {t}
-                      </button>
-                    ))}
-                    <a className="btn subtle small" href="#tripulantes">Cadastro de tripulantes</a>
-                  </div>
-                  <Records key={kind} kind={kind} draft {...props} />
-                </>
-              )}
-              {page === "escalas" && (
-                <>
-                  <p className="scenario-note">
-                    Exercício do TCC · tripulantes e alocações de demonstração.
-                  </p>
-                  <Published {...props} />
-                </>
-              )}{" "}
-              {page === "disrupcoes" && (
-                <Events dash={d} manager={manager} refresh={refresh} go={go} />
-              )}{" "}
-              {(page === "replanejamento" || page === "conformidade") && (
-                <Planning
-                  onlyRules={page === "conformidade"}
-                  tick={tick}
-                  refresh={refresh}
-                />
-              )}{" "}
-              {page === "auditoria" && <Audit tick={tick} />}
+              {page==="tripulantes" && <button className="btn subtle" onClick={()=>setInviteOpen(true)}>Convidar gestor</button>}
+              {inviteOpen && <ManagerInvitation close={()=>setInviteOpen(false)}/>}
+              {page === "auditoria" && <Audit tick={0} />}
             </>
           )}
         </main>
@@ -390,12 +313,7 @@ function MobileNav({
 }
 function App() {
   const [a, set] = useState<Account | null>(null),
-    [loading, load] = useState(true),
-    [dark, theme] = useState(localStorage.getItem("skysync-theme") === "dark");
-  useEffect(() => {
-    document.documentElement.dataset.theme = dark ? "dark" : "light";
-    localStorage.setItem("skysync-theme", dark ? "dark" : "light");
-  }, [dark]);
+    [loading, load] = useState(true);
   useEffect(() => {
     api<Account>("me")
       .then(set)
@@ -405,29 +323,19 @@ function App() {
     window.addEventListener("session-expired", expired);
     return () => window.removeEventListener("session-expired", expired);
   }, []);
-  const toggle = () => theme((x) => !x);
+  const leave=()=>{history.replaceState(null,"",location.pathname);set(null);};
   return loading ? (
     <main className="splash" role="status">
       <Brand interactive={false} />
       Carregando acesso…
     </main>
   ) : a ? (
-    <Console
-      a={a}
-      dark={dark}
-      toggle={toggle}
-      logout={() => {
-        history.replaceState(null, "", location.pathname);
-        set(null);
-      }}
-    />
+    a.role==="Tripulante" ? <><SessionWarning expiresAt={a.expires_at}/><PersonalRoster leave={leave}/></> : <Console a={a} logout={leave}/>
   ) : (
     <Login
-      dark={dark}
-      toggle={toggle}
       onLogin={(u) => {
         const target = pages.find(p => "#" + p.id === location.hash && (!p.private || u.role === "Gestor"));
-        history.replaceState(null, "", location.pathname + (target ? "#" + target.id : ""));
+        history.replaceState(null, "", location.pathname + (u.role==="Tripulante" ? "#minha-escala" : target ? "#" + target.id : ""));
         set(u);
       }}
     />

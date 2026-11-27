@@ -8,9 +8,10 @@ import re
 import secrets
 from collections import Counter
 from contextlib import asynccontextmanager, suppress
-from datetime import date
+from datetime import date, time as clock_time
 from pathlib import Path
 from typing import Literal
+from uuid import UUID
 
 from fastapi import (
     BackgroundTasks,
@@ -26,9 +27,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.staticfiles import StaticFiles
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from . import catalog, coverage, crew_directory, vra, vra_proposal, vra_sync
+from . import personal, catalog, coverage, crew_directory, vra, vra_proposal, vra_sync
 from .domain import EPOCH, KINDS, RULES, active, compare, duties, overview, stamp
 from .optimizer import affected_legs, solve
 from .store import (
@@ -92,7 +93,7 @@ def token_hash(token):
 def user(req: Request):
     with db() as con:
         account = con.execute(
-            "SELECT a.email,a.role,s.expires AS expires_at FROM sessions s JOIN accounts a USING(email) WHERE s.token=%s AND s.expires>now()",
+            "SELECT a.email,a.role,a.member_id,s.expires AS expires_at FROM sessions s JOIN accounts a USING(email) WHERE s.token=%s AND s.expires>now()",
             (token_hash(req.cookies.get("skysync", "")),),
         ).fetchone()
         if not account:
@@ -109,10 +110,11 @@ def manager(u=Depends(user)):
 class Login(BaseModel):
     email: str = Field(max_length=180)
     password: str = Field(max_length=256)
-    role: Literal["Gestor", "Leitor"]
+    role: Literal["Gestor", "Tripulante"]
 
 
 class Registration(Login):
+    invitation: str = Field(default="", max_length=128)
     password: str = Field(min_length=12, max_length=256)
     manager_id: str = Field(default="", max_length=128)
 
@@ -139,7 +141,8 @@ def start_session(con, res, email, role):
         (token_hash(token), email),
     ).fetchone()
     session_cookie(res, token)
-    return dict(email=email, role=role, expires_at=expiry["expires"])
+    member = con.execute("SELECT member_id FROM accounts WHERE email=%s",(email,)).fetchone()["member_id"]
+    return dict(email=email, role=role, member_id=member, expires_at=expiry["expires"])
 
 
 @app.post("/api/session/extend")
@@ -178,11 +181,12 @@ def register(b: Registration, res: Response):
             code = con.execute("SELECT code FROM manager_invitation WHERE id=1").fetchone()["code"]
             if not hmac.compare_digest(b.manager_id.strip().encode(), code.encode()):
                 reject("ID global de gestor inválido. Confira o convite recebido.", 403)
+        member = personal.redeem(con,email,b.invitation) if b.role == "Tripulante" else None
         salt = secrets.token_hex(16)
         created = con.execute(
-            """INSERT INTO accounts(email,role,salt,digest) VALUES(%s,%s,%s,%s)
+            """INSERT INTO accounts(email,role,salt,digest,member_id) VALUES(%s,%s,%s,%s,%s)
                ON CONFLICT(email) DO NOTHING RETURNING email""",
-            (email, b.role, salt, password_hash(b.password, salt)),
+            (email, b.role, salt, password_hash(b.password, salt),member),
         ).fetchone()
         if not created:
             reject("Esse e-mail já está cadastrado. Use a opção Entrar.", 409)
@@ -225,8 +229,106 @@ def logout(req: Request, res: Response):
     return {"ok": True}
 
 
+class CrewInvite(BaseModel):
+    email: str = Field(min_length=3,max_length=180,pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+
+
+class Activation(BaseModel):
+    invitation: str = Field(min_length=1,max_length=128)
+
+
+class PublishRoster(BaseModel):
+    crew_sha256: str = Field(min_length=64,max_length=64)
+
+
+class PlannedLeg(BaseModel):
+    id: str | None = Field(default=None,max_length=64)
+    flight: str = Field(pattern=r"^[A-Z0-9]{2,3}[0-9]{1,4}[A-Z]?$")
+    origin: str = Field(pattern="^[A-Z]{3}$")
+    dest: str = Field(pattern="^[A-Z]{3}$")
+    dep: str = Field(min_length=16,max_length=19)
+    arr: str = Field(min_length=16,max_length=19)
+
+
+class Period(BaseModel):
+    day: date
+    kind: Literal["Folga","Reserva","Retirar","Jornada"]
+    start: clock_time | None = None
+    end: clock_time | None = None
+    previous: dict | None = None
+    legs: list[PlannedLeg] = Field(default_factory=list,max_length=12)
+
+
+def tripulante(u=Depends(user)):
+    if u["role"] != "Tripulante":
+        reject("Disponível no acesso Tripulante.",403)
+    return u
+
+
+@app.post("/api/crew-directory/{cid}/invitation")
+def crew_invitation(cid: str, b: CrewInvite,u=Depends(manager)):
+    with db() as con:
+        result = personal.invite(con,cid,b.email.strip().lower())
+        audit(con,u["email"],"Convite individual","Convite de ativação emitido.",{"matrícula":cid})
+        return result
+
+
+@app.post("/api/minha-escala/ativar")
+def activate(b: Activation,u=Depends(tripulante)):
+    with db() as con:
+        member = personal.redeem(con,u["email"],b.invitation)
+        if not con.execute("UPDATE accounts SET member_id=%s WHERE email=%s AND member_id IS NULL RETURNING email",
+                           (member,u["email"])).fetchone():
+            reject("Conta já vinculada.",409)
+        audit(con,u["email"],"Ativação de tripulante","Conta vinculada por convite.",{"matrícula":member})
+        return {"ok":True}
+
+
+@app.get("/api/minha-escala")
+def personal_roster(u=Depends(tripulante)):
+    if not u["member_id"]:
+        return {"person":None}
+    with db() as con:
+        return personal.mine(con,u["member_id"])
+
+
+@app.post("/api/minha-escala/mudancas/{change_id}/ler")
+def read_change(change_id:int,u=Depends(tripulante)):
+    with db() as con:
+        if not con.execute("UPDATE member_changes SET seen=coalesce(seen,now()) WHERE id=%s AND member_id=%s RETURNING id",
+                           (change_id,u["member_id"])).fetchone():
+            reject("Aviso não encontrado.",404)
+        return {"ok":True}
+
+
+@app.post("/api/vra-proposal/publish")
+def publish_personal_proposal(b: PublishRoster,u=Depends(manager)):
+    with db() as con:
+        changed=personal.publish_proposal(con,b.crew_sha256)
+        if changed:
+            audit(con,u["email"],"Publicação de escala ANAC","Escalas individuais atualizadas.",{"jornadas":changed})
+        return {"changed":changed}
+
+
+@app.get("/api/crew-directory/{cid}/period")
+def inspect_day(cid:str,day:date,u=Depends(manager)):
+    with db() as con:
+        row=con.execute("SELECT entry FROM member_days WHERE member_id=%s AND day=%s",(cid,day)).fetchone()
+        return {"entry":row["entry"] if row else None}
+
+
+@app.post("/api/crew-directory/{cid}/period")
+def publish_member_period(cid:str,b:Period,u=Depends(manager)):
+    with db() as con:
+        changed=personal.publish_period(con,cid,b.day,b.kind,b.start,b.end,b.previous,
+                                        [leg.model_dump() for leg in b.legs])
+        if changed:
+            audit(con,u["email"],"Publicação individual",b.kind,{"matrícula":cid,"data":str(b.day)})
+        return {"changed":changed}
+
+
 @app.get("/api/dashboard")
-def dashboard(week: date | None = None, u=Depends(user)):
+def dashboard(week: date | None = None, u=Depends(manager)):
     with db() as con:
         s = state(con)
         data = published(con, s["version"])
@@ -327,7 +429,7 @@ def vra_sync_status():
 @app.get("/api/vra/voos")
 def vra_voos(day: date | None = None, airport: str = "", company: str = "", status: str = "",
              number: str = "", page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=100),
-             week: date | None = None, u=Depends(user)):
+             week: date | None = None, u=Depends(manager)):
     with db() as con:
         result = vra.flights(con, day, airport.upper(), company.upper(), status.upper(),
                              number.strip(), page, size, week)
@@ -365,7 +467,7 @@ def evidence(
     page: int = Query(1, ge=1),
     size: int = Query(12, ge=1, le=100),
     map_only: bool = False,
-    u=Depends(user),
+    u=Depends(manager),
 ):
     if service and service not in coverage.FILTERS:
         reject("Filtro de serviço desconhecido.")
@@ -413,7 +515,7 @@ def listing(
     size: int = Query(12, ge=1, le=100),
     draft: bool = False,
     version: int = 0,
-    u=Depends(user),
+    u=Depends(manager),
 ):
     if (kind == "crew" or draft) and u["role"] != "Gestor":
         reject("Acesso restrito ao perfil Gestor.", 403)
@@ -500,7 +602,7 @@ def listing(
 
 
 @app.get("/api/versions")
-def versions(u=Depends(user)):
+def versions(u=Depends(manager)):
     with db() as con:
         return list(con.execute("SELECT id,created FROM versions ORDER BY id DESC"))
 
@@ -543,7 +645,7 @@ def roster(cid: str, version: int = 0, u=Depends(manager)):
 
 
 @app.get("/api/periods")
-def public_periods(version: int = 0, u=Depends(user)):
+def public_periods(version: int = 0, u=Depends(manager)):
     with db() as con:
         v = version or state(con)["version"]
         row = con.execute("SELECT data FROM versions WHERE id=%s", (v,)).fetchone()
@@ -647,25 +749,39 @@ class CrewFile(BaseModel):
 
 
 class DirectoryEntry(BaseModel):
-    id: str = Field(min_length=1, max_length=20)
+    model_config = ConfigDict(extra="forbid")
+    registration_key: UUID | None = None
     first_name: str = Field(min_length=1, max_length=120)
     last_name: str = Field(min_length=1, max_length=120)
     role: str = Field(max_length=50)
     base: str = Field(max_length=3)
     status: str = Field(max_length=15)
+    company: str = Field(min_length=3,max_length=3)
+
+
+class CompanyLink(BaseModel):
+    company: str = Field(pattern="^[A-Z]{3}$")
+
+
+@app.post("/api/crew-directory/{cid}/company")
+def link_company(cid: str, b: CompanyLink, u=Depends(manager)):
+    with db() as con:
+        withdrawn = personal.set_company(con,cid,b.company)
+        audit(con,u["email"],"Vínculo de companhia","Companhia da matrícula confirmada.",
+              {"matrícula":cid,"companhia":b.company,"jornadas retiradas":withdrawn})
+        return {"company":b.company,"withdrawn":withdrawn}
 
 
 @app.post("/api/crew-directory", status_code=201)
 def create_directory_entry(b: DirectoryEntry, u=Depends(manager)):
     with db() as con:
         try:
-            row = crew_directory.add(con, [getattr(b,k) for k in crew_directory.COLUMNS])
+            cid, created = crew_directory.add(con, [getattr(b,k) for k in crew_directory.MEMBER_FIELDS], b.registration_key)
         except ValueError as exc:
             reject(str(exc))
-        if row is None:
-            reject("Esta matrícula já está cadastrada.", 409)
-        audit(con,u["email"],"Cadastro de tripulante","Tripulante incluído no cadastro.",{"matrícula":row["id"]})
-        return {"id": row["id"]}
+        if created:
+            audit(con,u["email"],"Cadastro de tripulante","Tripulante incluído no cadastro.",{"matrícula":cid})
+        return {"id": cid}
 
 
 @app.get("/api/crew-directory")
@@ -693,7 +809,7 @@ def import_crew_directory(b: CrewFile, u=Depends(manager)):
 @app.get("/api/vra-proposal")
 def proposed_roster(scope: Literal["all", "assigned", "uncovered"] = "assigned",
                     airport: str = Query("", max_length=3), member: str = Query("", max_length=20),
-                    page: int = Query(1, ge=1, le=1000000), u=Depends(user)):
+                    page: int = Query(1, ge=1, le=1000000), u=Depends(manager)):
     is_manager = u["role"] == "Gestor"
     if member and not is_manager:
         reject("A consulta por matrícula exige o perfil Gestor.", 403)

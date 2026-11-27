@@ -6,13 +6,11 @@ import {
   ChevronRight,
   Download,
   FlaskConical,
-  Moon,
-  Sun,
   X,
 } from "lucide-react";
 
 export type Rec = Record<string, any>;
-export type Role = "Gestor" | "Leitor";
+export type Role = "Gestor" | "Tripulante";
 export type Account = { email: string; role: Role; expires_at: string };
 export const days = [
   "23 nov · Seg",
@@ -143,17 +141,22 @@ export function Demo() {
     </span>
   );
 }
-export function Theme({ dark, toggle }: { dark: boolean; toggle: () => void }) {
-  return (
-    <button
-      className="square"
-      onClick={toggle}
-      aria-label={dark ? "Ativar tema claro" : "Ativar tema escuro"}
-      title={dark ? "Ativar tema claro" : "Ativar tema escuro"}
-    >
-      {dark ? <Sun size={19} /> : <Moon size={19} />}
-    </button>
-  );
+const themeOptions = [["light","Claro"],["dark","Escuro"],["system","Tema do dispositivo"]] as const;
+export function Theme() {
+  const [choice,choose]=useState(() => {
+    const stored=localStorage.getItem("skysync-theme");
+    return themeOptions.some(([id])=>id===stored) ? stored : "system";
+  });
+  useLayoutEffect(()=>{
+    const preference=window.matchMedia("(prefers-color-scheme: dark)");
+    const apply=()=>{document.documentElement.dataset.theme=choice==="system" ? (preference.matches?"dark":"light") : choice!;};
+    apply();
+    localStorage.setItem("skysync-theme",choice!);
+    if(choice==="system")preference.addEventListener("change",apply);
+    return ()=>preference.removeEventListener("change",apply);
+  },[choice]);
+  return <fieldset className="theme-picker"><legend className="visually-hidden">Aparência</legend>
+    {themeOptions.map(([id,label])=><label key={id}><input type="radio" name="aparencia" value={id} checked={choice===id} onChange={()=>choose(id)}/><span>{label}</span></label>)}</fieldset>;
 }
 export function Modal({
   title,
@@ -311,3 +314,6 @@ export function Scope({
     </section>
   );
 }
+const operatorNames: Record<string,string> = { AZU:"Azul", GLO:"GOL", TAM:"LATAM Brasil" };
+export const companyLabel = (code:string) => operatorNames[code] ? operatorNames[code]+" ("+code+")" : code;
+

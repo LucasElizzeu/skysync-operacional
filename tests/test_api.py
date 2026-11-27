@@ -24,8 +24,14 @@ def clients(monkeypatch):
     )
     try:
         with TestClient(app) as manager:
+            # Existing accounts are migrated without guessing a matrícula.
+            from backend.store import db, init
+            with db() as con:
+                con.execute("""INSERT INTO accounts(email,role,salt,digest)
+                    SELECT 'tripulante@skysync.demo','Leitor',salt,digest FROM accounts WHERE role='Gestor'""")
+            init()
             reader = TestClient(app)
-            for c, role in [(manager, "Gestor"), (reader, "Leitor")]:
+            for c, role in [(manager, "Gestor"), (reader, "Tripulante")]:
                 assert (
                     c.post(
                         "/api/login",
@@ -59,15 +65,16 @@ def test_historico_vra_e_cadastro_do_txt(clients):
     assert info["active_airports"] == 89 and sum(r["count"] for r in info["routes"]) == 15615
     assert sum(a["movements"] for a in info["airports"]) == 2 * 15615
     assert next(a for a in info["airports"] if a["iata"] == "LAZ")["icao"] is None
-    assert reader.get("/api/dashboard").json()["vra"]["flights"] == 16291
+    assert reader.get("/api/dashboard").status_code == 403
+    assert manager.get("/api/dashboard").json()["vra"]["flights"] == 16291
     q = {"day": "2026-09-21", "airport": "FLN", "company": "GLO", "number": "1141", "status": "REALIZADO"}
-    sample = reader.get("/api/vra/voos", params=q).json()
+    sample = manager.get("/api/vra/voos", params=q).json()
     actual = next(f for f in sample["items"] if f["id"] == 372)
     assert actual["dest"] == "GRU" and actual["actual_dep"] == "2026-09-21 11:43:00"
-    assert reader.get("/api/vra/voos", params={"status": "CANCELADO"}).json()["total"] == 676
-    assert reader.get("/api/vra/voos", params={"airport": "LAZ"}).json()["total"] == 0
-    one = reader.get("/api/vra/voos").json()
-    two = reader.get("/api/vra/voos?page=2").json()
+    assert manager.get("/api/vra/voos", params={"status": "CANCELADO"}).json()["total"] == 676
+    assert manager.get("/api/vra/voos", params={"airport": "LAZ"}).json()["total"] == 0
+    one = manager.get("/api/vra/voos").json()
+    two = manager.get("/api/vra/voos?page=2").json()
     assert one["total"] == two["total"] == 16291 and len(one["items"]) == 20
     assert {r["id"] for r in one["items"]}.isdisjoint(r["id"] for r in two["items"])
     with db() as con:
@@ -85,7 +92,7 @@ def test_importacao_automatica_semanas_e_historico(clients, tmp_path):
     from backend import vra_sync
     from backend.anac_week import HEADER, month_url
     from backend.store import db
-    _, reader = clients
+    reader, _ = clients
     start = date(2026,9,28)
     today = date(2026,10,12)
     def release(month, days):
@@ -169,12 +176,12 @@ def test_pre_cadastro_txt_transacional_e_privado(clients):
     assert manager.get("/api/dashboard").json()["revision"] == before
 
 
-def test_cadastro_manual_recalculo_e_permissoes(clients):
+def test_cadastro_manual_recalculo_e_permissoes(clients, monkeypatch):
     from backend.store import db
     manager, reader = clients
     path = "/api/crew-directory"
-    entry = dict(id="00019",first_name="Iara",last_name="Pereira",base="mao",
-                 role="Comandante",status="Disponível")
+    entry = dict(first_name="Iara",last_name="Pereira",base="mao",
+                 role="Comandante",status="Disponível",company="AZU")
     recalc = "/api/vra-proposal/recalculate"
     for route, payload in [
         (path,entry), (path+"/import",dict(content="teste",confirm=True)), (recalc,{}),
@@ -185,16 +192,29 @@ def test_cadastro_manual_recalculo_e_permissoes(clients):
         assert reader.post(route,json=payload).status_code == 403
     assert manager.post(path,json=entry|{"role":"Inválido"}).status_code == 422
     assert manager.post(path,json=entry|{"base":"XXX"}).status_code == 422
-    assert manager.post(path,json=entry).status_code == 201
-    assert manager.post(path,json=entry|{"last_name":"Outra"}).status_code == 409
-    row = manager.get(path,params={"q":"00019"}).json()["items"][0]
-    assert row == entry|{"base":"MAO"}
+    assert manager.post(path,json=entry|{"id":"00019"}).status_code == 422
+    request = entry|{"registration_key":str(uuid.uuid4())}
+    created = manager.post(path,json=request)
+    assert created.status_code == 201
+    cid = created.json()["id"]
+    assert len(cid) == 8 and cid.isascii() and cid.isdigit() and cid[0] != "0"
+    assert manager.post(path,json=request).json()["id"] == cid
+    assert manager.post(path,json=request|{"last_name":"Outra"}).status_code == 409
+    row = manager.get(path,params={"q":cid}).json()["items"][0]
+    assert row == entry|{"id":cid,"base":"MAO"}
     first = manager.post(recalc).json()
     assert first["participants"] == 1 and first["assigned"] == first["max_rotations"] == 0
-    assert manager.post(path,json=entry|{"id":"00020"}).status_code == 201
+    # The first candidate is already in the directory. The insert must retry.
+    first_draw = int(cid) - 10_000_000
+    other_draw = (first_draw + 1) % 90_000_000
+    draws = iter([first_draw, other_draw])
+    with monkeypatch.context() as patch:
+        patch.setattr("backend.crew_directory.secrets.randbelow", lambda limit: next(draws))
+        assert manager.post(path,json=entry).json()["id"] == str(10_000_000 + other_draw)
     second = manager.post(recalc).json()
     assert second["participants"] == 2 and second == manager.post(recalc).json()
-    assert reader.get("/api/vra-proposal?scope=uncovered&airport=MAO").json()["total"] > 0
+    assert reader.get("/api/vra-proposal?scope=uncovered&airport=MAO").status_code == 403
+    assert manager.get("/api/vra-proposal?scope=uncovered&airport=MAO").json()["total"] > 0
     with db() as con:
         assert con.execute("SELECT count(*) n FROM accounts").fetchone()["n"] == 2
         assert con.execute("SELECT count(*) n FROM vra_proposal_archive").fetchone()["n"] == 1
@@ -222,7 +242,8 @@ def test_privacidade_da_escala_proposta(clients):
     from backend.store import db
     manager, reader = clients
     path = "/api/vra-proposal"
-    assert reader.get(path).json()["summary"] is None
+    assert manager.get(path).json()["summary"] is None
+    assert reader.get(path).status_code == 403
     with db() as con:
         con.execute("""INSERT INTO crew_directory VALUES ('0001','Ana','Silva','Comandante','MAO','Reserva')""")
         con.execute("""INSERT INTO vra_proposal_summary(id,summary) VALUES (1,'{"used":1}')""")
@@ -230,10 +251,9 @@ def test_privacidade_da_escala_proposta(clients):
                     (1,'2026-09-21','AAA','01','MAO','BEL',NULL,NULL,ARRAY['0001']),
                     (2,'2026-09-21','AAA','02','BEL','MAO',NULL,NULL,ARRAY[]::text[])""")
     assert reader.get(path,params={"member":"0001"}).status_code == 403
-    covered = reader.get(path).json()
-    assert covered["total"] == 1 and covered["items"][0]["seats"] == 1
-    assert "crew" not in covered["items"][0] and "0001" not in str(covered)
-    assert reader.get(path,params={"scope":"uncovered"}).json()["items"][0]["id"] == 2
+    assert reader.get(path,params={"scope":"uncovered"}).status_code == 403
+    assert reader.get("/api/minha-escala").json() == {"person":None}
+    assert manager.get(path,params={"scope":"uncovered"}).json()["items"][0]["id"] == 2
     result = manager.get(path,params={"member":"0001","airport":"mao"}).json()
     assert result["total"] == 1 and result["items"][0]["crew"][0]["role"] == "Comandante"
 
@@ -269,7 +289,7 @@ def test_self_registration_and_manager_invite(clients):
     with TestClient(app) as visitor:
         assert visitor.get("/api/manager-invitation").status_code == 401
         assert code not in visitor.get("/api/vra/info").text
-        reader = dict(email="  Aluna@Example.org ", password="Senha-Pessoal-2026!", role="Leitor")
+        reader = dict(email="  Aluna@Example.org ", password="Senha-Pessoal-2026!", role="Tripulante")
         promotion = dict(reader, role="Gestor")
         for extra in ({}, {"manager_id": "inválido"}):
             assert visitor.post("/api/register", json=promotion | extra).status_code == 403
@@ -277,15 +297,19 @@ def test_self_registration_and_manager_invite(clients):
         assert visitor.post("/api/register", json=reader | {"email": "invalido"}).status_code == 422
         invalid = visitor.post("/api/register", json=reader | {"password": "curta", "manager_id": code})
         assert invalid.status_code == 422 and code not in invalid.text and "curta" not in invalid.text
+        assert visitor.post("/api/register",json=reader).status_code==403
+        cid = add_member(m)
+        reader["invitation"]=m.post(f"/api/crew-directory/{cid}/invitation",json={"email":"aluna@example.org"}).json()["code"]
         created = visitor.post("/api/register", json=reader)
         assert created.status_code == 201 and "httponly" in created.headers["set-cookie"].lower()
-        assert created.json()["role"] == "Leitor" and created.json()["email"] == "aluna@example.org"
+        assert created.json()["role"] == "Tripulante" and created.json()["email"] == "aluna@example.org"
         renewed = visitor.post("/api/session/extend")
         assert renewed.status_code == 200 and renewed.json()["expires_at"] > created.json()["expires_at"]
-        assert visitor.get("/api/dashboard").status_code == 200
+        assert visitor.get("/api/dashboard").status_code == 403
+        assert visitor.get("/api/minha-escala").json()["person"]["id"]==cid
         assert visitor.get("/api/manager-invitation").status_code == 403
         assert visitor.post("/api/register", json=promotion | {"manager_id": code}).status_code == 409
-        assert visitor.get("/api/me").json()["role"] == "Leitor"
+        assert visitor.get("/api/me").json()["role"] == "Tripulante"
         visitor.post("/api/logout")
         assert visitor.post("/api/session/extend").status_code == 401
         assert visitor.post("/api/login", json=reader).status_code == 200
@@ -311,7 +335,7 @@ def test_permissions_and_publication(clients):
         r.post(
             "/api/login",
             json=dict(
-                email="leitor@skysync.demo", password="SkySync@2026", role="Gestor"
+                email="tripulante@skysync.demo", password="SkySync@2026", role="Gestor"
             ),
         ).status_code
         == 403
@@ -326,13 +350,12 @@ def test_permissions_and_publication(clients):
     ]:
         assert r.get("/api/" + url).status_code == 403
     assert r.post("/api/runs", json={}).status_code == 403
-    assert r.get("/api/list/flights?q=SS1000").json()["total"] == 1
-    safe = r.get("/api/list/flights").json()["items"][0]
-    assert "crew" not in safe and "rotation" not in safe
+    assert r.get("/api/list/flights?q=SS1000").status_code == 403
+    assert r.get("/api/versions").status_code == 403
     run, p = closure(m)
     assert p["status"] == "Em revisão" and all(x["ok"] for x in p["report"])
     assert m.post("/api/runs", json={}).json() == {"id": run, "reused": True}
-    original = r.get("/api/versions").json()[0]["id"]
+    original = m.get("/api/versions").json()[0]["id"]
     route = f"/api/runs/{run}/decision"
     flight = p["comparison"]["changes"][0]["after"]
     prior = flight["crew"]
@@ -351,7 +374,7 @@ def test_permissions_and_publication(clients):
         edit_number=1,
     )
     assert m.post(route, json=decision).status_code == 409
-    assert r.get("/api/versions").json()[0]["id"] == original
+    assert m.get("/api/versions").json()[0]["id"] == original
     assert (
         m.post(route, json=data | dict(crew=prior, edit_number=1)).json()["status"]
         == "Em revisão"
@@ -365,10 +388,10 @@ def test_permissions_and_publication(clients):
         == "Publicada"
     )
     assert m.post(route, json=decision | dict(edit_number=2)).status_code == 409
-    versions = r.get("/api/versions").json()
+    versions = m.get("/api/versions").json()
     assert len(versions) == 2
     assert (
-        r.get("/api/list/flights?q=" + flight["id"]).json()["items"][0]["dep"]
+        m.get("/api/list/flights?q=" + flight["id"]).json()["items"][0]["dep"]
         == flight["dep"]
     )
     for kind in ["scale", "audit", "report"]:
@@ -406,7 +429,7 @@ def test_import_timeout_and_stale_review(clients):
     timed = m.post("/api/runs", json={"seconds": 0.00001}).json()["id"]
     timed = m.get(f"/api/runs/{timed}").json()
     assert timed["status"] == "Sem solução" and timed["error"]
-    assert len(r.get("/api/versions").json()) == 1
+    assert len(m.get("/api/versions").json()) == 1
 
 
 def test_rollback_if_audit_fails(clients, monkeypatch):
@@ -416,7 +439,7 @@ def test_rollback_if_audit_fails(clients, monkeypatch):
     m, r = clients
     rid, proposal = closure(m)
     assert proposal["status"] == "Em revisão"
-    before = r.get("/api/versions").json()
+    before = m.get("/api/versions").json()
     original = module.audit
 
     def fail_on_publish(con, actor, event, *args, **kwargs):
@@ -432,13 +455,13 @@ def test_rollback_if_audit_fails(clients, monkeypatch):
                 action="publish", confirmed=True, reason="Conferência da transação."
             ),
         )
-    assert r.get("/api/versions").json() == before
+    assert m.get("/api/versions").json() == before
     assert m.get("/api/dashboard").json()["events"] == 1
     assert m.get(f"/api/runs/{rid}").json()["status"] == "Em revisão"
 
 
 def test_commercial_filters_and_viewer(clients):
-    _, c = clients
+    c, _ = clients
     summary = c.get("/api/coverage-info").json()
     assert summary["total"] > summary["fixed_wing"] > 14
     all_rows = c.get("/api/coverage").json()
@@ -468,3 +491,131 @@ def test_commercial_filters_and_viewer(clients):
     assert (
         c.get("/api/coverage", params={"q": "SBEG"}).json()["items"][0]["iata"] == "MAO"
     )
+
+
+def add_member(m):
+    created = m.post("/api/crew-directory",json=dict(first_name="Ana",last_name="Teste",
+        base="MAO",status="Disponível",role="Comandante",company="GLO"))
+    assert created.status_code==201
+    return created.json()["id"]
+
+
+def test_personal_publication_and_activation(clients):
+    m, old = clients
+    first = add_member(m)
+    second = add_member(m)
+    def invitation(cid,email):
+        return m.post(f"/api/crew-directory/{cid}/invitation",json={"email":email}).json()["code"]
+    a="tripulante@skysync.demo"
+    expired=invitation(first,a)
+    code=invitation(first,a)
+    assert old.post("/api/minha-escala/ativar",json={"invitation":expired}).status_code==403
+    assert old.post("/api/minha-escala/ativar",json={"invitation":code}).status_code==200
+    assert old.post("/api/minha-escala/ativar",json={"invitation":code}).status_code==403
+    with TestClient(app) as other:
+        email="segundo@example.org"
+        args=dict(role="Tripulante",email=email,password="Senha-local-teste",invitation=invitation(second,email))
+        assert other.post("/api/register",json=args|{"email":"outro@example.org"}).status_code==403
+        assert other.post("/api/register",json=args).status_code==201
+        reserve=dict(day="2027-02-01",kind="Reserva",start="06:20",end="12:00",previous=None)
+        path=f"/api/crew-directory/{first}/period"
+        assert m.post(path,json=reserve).json()["changed"]
+        prior=m.get(path+"?day=2027-02-01").json()["entry"]
+        assert m.post(path,json=reserve|{"start":"07:00","previous":prior}).json()["changed"]
+        assert m.post(path,json=reserve|{"previous":prior}).status_code==409
+        mine=old.get("/api/minha-escala").json()
+        assert mine["changes"][0]["previous"]["report"][11:16]=="06:20"
+        assert mine["changes"][0]["current"]["report"][11:16]=="07:00"
+        assert other.get("/api/minha-escala").json()["days"]==[]
+        change=mine["changes"][0]["id"]
+        assert other.post(f"/api/minha-escala/mudancas/{change}/ler").status_code==404
+        assert old.post(f"/api/minha-escala/mudancas/{change}/ler").status_code==200
+        assert old.get("/api/minha-escala").json()["changes"][0]["seen"]
+        assert not other.get("/api/minha-escala").json()["changes"]
+
+
+def test_published_rotation_crossing_midnight(clients):
+    from backend.store import db
+    from psycopg.types.json import Jsonb
+    m, member = clients
+    cid = add_member(m)
+    code=m.post(f"/api/crew-directory/{cid}/invitation",json={"email":"tripulante@skysync.demo"}).json()["code"]
+    assert member.post("/api/minha-escala/ativar",json={"invitation":code}).status_code==200
+    summary=dict(start="2026-09-21",end="2026-09-27",crew_sha256="d"*64)
+    with db() as con:
+        con.execute("INSERT INTO vra_proposal_summary(id,summary) VALUES(1,%s)",(Jsonb(summary),))
+        con.execute("""INSERT INTO vra_proposal_legs VALUES
+           (1,'2026-09-22','GLO','1','MAO','BEL','2026-09-22 23:30','2026-09-23 00:40',%s,1),
+           (2,'2026-09-23','GLO','2','BEL','MAO','2026-09-23 01:30','2026-09-23 02:40',%s,1)""",([cid],[cid]))
+    body={"crew_sha256":"d"*64}
+    assert member.get("/api/minha-escala").json()["days"]==[]
+    with db() as con:
+        con.execute("UPDATE vra_proposal_legs SET company='TAM' WHERE id=2")
+    assert m.post("/api/vra-proposal/publish",json=body).status_code==409
+    assert member.get("/api/minha-escala").json()["changes"]==[]
+    with db() as con:
+        con.execute("UPDATE vra_proposal_legs SET company='GLO' WHERE id=2")
+    assert m.post("/api/vra-proposal/publish",json=body).json()=={"changed":1}
+    assert m.post("/api/vra-proposal/publish",json=body).json()=={"changed":0}
+    days=member.get("/api/minha-escala").json()["days"]
+    assert len(days)==1 and days[0]["day"]=="2026-09-22"
+    entry=days[0]["entry"]
+    assert [leg["flight"] for leg in entry["legs"]]==["GLO1","GLO2"]
+    assert entry["report"].endswith("22:00:00-04:00")
+    assert m.post(f"/api/crew-directory/{cid}/period",json=dict(day=days[0]["day"],kind="Jornada",start="21:50",previous=entry)).json()["changed"]
+    assert m.post("/api/vra-proposal/publish",json=body).json()=={"changed":0}
+    assert member.get("/api/minha-escala").json()["changes"][0]["current"]["report"].endswith("21:50:00-04:00")
+
+
+def test_confirmed_future_flight_and_removal(clients):
+    m, member = clients
+    cid = add_member(m)
+    code=m.post(f"/api/crew-directory/{cid}/invitation",json={"email":"tripulante@skysync.demo"}).json()["code"]
+    member.post("/api/minha-escala/ativar",json={"invitation":code})
+    path=f"/api/crew-directory/{cid}/period"
+    body=dict(day="2027-03-06",kind="Jornada",start="06:00",legs=[dict(
+        flight="GLO1234",origin="MAO",dest="BEL",dep="2027-03-06T07:00",arr="2027-03-06T10:00")])
+    wrong=dict(flight="TAM321",origin="BEL",dest="MAO",dep="2027-03-06T11:00",arr="2027-03-06T12:30")
+    assert m.post(path,json=body|{"legs":[*body["legs"],wrong]}).status_code==422
+    assert member.get("/api/minha-escala").json()["days"]==[]
+    assert m.post(path,json=body).json()["changed"]
+    entry=member.get("/api/minha-escala").json()["days"][0]["entry"]
+    assert entry["legs"][0]["dep"].endswith("-04:00") and entry["legs"][0]["arr"].endswith("-03:00")
+    assert m.post(path,json=dict(day=body["day"],kind="Retirar",previous=entry)).json()["changed"]
+    mine=member.get("/api/minha-escala").json()
+    assert mine["days"]==[] and mine["changes"][0]["previous"]==entry and mine["changes"][0]["current"] is None
+
+
+def test_vinculo_de_cadastro_legado_e_retirada_auditavel(clients):
+    from backend.store import db
+    from psycopg.types.json import Jsonb
+    manager,member=clients
+    path="/api/crew-directory"
+    header="ID | Nome | Sobrenome | Cargo | Base | Status"
+    person="700 | Ana | Lima | Comandante | MAO | Disponível"
+    def upload(txt):
+        return manager.post(path+"/import",json={"content":txt,"confirm":True})
+    assert upload(header+"\n"+person).json()["new"]==1
+    info=manager.get(path).json()
+    assert info["items"][0]["company"] is None and "TAM" in info["companies"]
+    link=path+"/700/company"
+    assert member.post(link,json={"company":"AZU"}).status_code==403
+    assert manager.post(link,json={"company":"XXX"}).status_code==422
+    day=path+"/700/period"
+    body=dict(day="2027-03-06",kind="Jornada",start="06:00",legs=[dict(
+        flight="GLO1234",origin="MAO",dest="BEL",dep="2027-03-06T07:00",arr="2027-03-06T10:00")])
+    assert manager.post(day,json=body).status_code==409
+    with db() as con:
+        for code,date in (("GLO","2027-03-06"),("AZU","2027-03-07")):
+            entry=dict(kind="Jornada",legs=[dict(flight=code+"123")],source="VRA")
+            con.execute("INSERT INTO member_days VALUES ('700',%s,%s)",(date,Jsonb(entry)))
+    assert manager.post(link,json={"company":"AZU"}).json()==dict(company="AZU",withdrawn=1)
+    assert manager.post(link,json={"company":"AZU"}).json()["withdrawn"]==0
+    assert manager.post(link,json={"company":"GLO"}).status_code==409
+    assert upload(header+"\n"+person).json()["existing"]==1
+    with db() as con:
+        assert con.execute("SELECT entry FROM member_days").fetchone()["entry"]["legs"][0]["flight"]=="AZU123"
+        change=con.execute("SELECT previous,current FROM member_changes").fetchone()
+        assert change["previous"]["legs"][0]["flight"]=="GLO123" and change["current"] is None
+    assert upload(header+" | Companhia\n"+person.replace("700","701")+" | TAM").json()["new"]==1
+    assert upload(header+" | Companhia\n"+person.replace("700","702")+" | XXX").status_code==422

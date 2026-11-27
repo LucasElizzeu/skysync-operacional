@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 
 from .coverage import extend_airports, install_reference
 from .domain import RULES, seed
-from . import vra, vra_proposal
+from . import personal, vra, vra_proposal
 from .crew_directory import SCHEMA as crew_directory_schema
 
 
@@ -62,6 +62,7 @@ def init():
         install_reference(con)
         vra.install(con)
         con.execute(crew_directory_schema)
+        con.execute(personal.SCHEMA)
         con.execute(vra_proposal.SCHEMA)
         vra_proposal.prepare(con)
         for table in ("auditlog", "versions"):
@@ -100,7 +101,7 @@ def init():
                     "Novos aeroportos disponíveis no cenário de trabalho.",
                     {"incluídos": len(ports) - n},
                 )
-        for role in ("Gestor", "Leitor"):
+        for role in ("Gestor",):
             email = role.lower() + "@skysync.demo"
             if public_deployment():
                 password = os.getenv(f"SKYSYNC_{role.upper()}_PASSWORD")

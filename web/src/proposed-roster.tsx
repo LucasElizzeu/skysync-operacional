@@ -18,6 +18,7 @@ export function ProposedRoster({ manager }: { manager: boolean }) {
   const [calcError, setCalcError] = useState("");
   const params = new URLSearchParams({scope, airport, member, page:String(page)});
   const {data, error} = useData<Rec>("vra-proposal?" + params, tick);
+  const [confirm,setConfirm]=useState(false);
   const summary = data?.summary;
   async function recalculate() {
     if (busy) return;
@@ -41,6 +42,10 @@ export function ProposedRoster({ manager }: { manager: boolean }) {
     </div>
     <p>Os trechos e horários realizados vêm do histórico VRA da ANAC. As equipes são uma proposta de planejamento do SkySync.</p>
     <Feedback>{calcError}</Feedback><Feedback ok>{notice}</Feedback>
+    {summary && manager && <button className="btn subtle" onClick={()=>setConfirm(true)}>Publicar escalas individuais</button>}
+    {confirm && summary && <Modal title="Publicar escalas individuais" close={()=>setConfirm(false)}>
+      <p>{period(summary.start)} · {fmt(summary.used)} tripulantes · {fmt(summary.assigned)} trechos com equipe. Cada pessoa receberá somente as próprias jornadas. Esta publicação substitui a distribuição de voos publicada para essa semana.</p>
+      <button disabled={busy} className="primary" onClick={async()=>{setBusy(true);setCalcError("");try{const r=await api("vra-proposal/publish",{crew_sha256:summary.crew_sha256});setNotice(r.changed?fmt(r.changed)+" jornadas atualizadas.":"Esta distribuição já está publicada.");}catch(e){setCalcError(message(e));}finally{setBusy(false);setConfirm(false);}}}>Confirmar publicação</button></Modal>}
     {summary && <>
       <p>Semana da proposta · {period(summary.start)}</p>
       <p><strong>{fmt(summary.assigned)} etapas com equipe</strong> de {fmt(summary.performed)} realizadas.
@@ -48,11 +53,11 @@ export function ProposedRoster({ manager }: { manager: boolean }) {
       <p>{fmt(summary.used)} de {fmt(summary.participants)} pessoas receberam trechos, incluindo {fmt(summary.reserves_used)} da reserva.</p>
     </>}
     <details><summary>Como a distribuição foi feita</summary>
-      <p>Um comandante, um copiloto e quatro tripulantes de cabine percorrem de duas a quatro etapas da mesma companhia, com retorno à base da equipe. O sistema compara cinco ordens de alocação e escolhe a que cobre mais etapas. Dentro de cada função, prioriza quem recebeu menos jornadas.</p>
+      <p>Cada matrícula recebe somente voos da companhia vinculada ao cadastro. A equipe de cada companhia parte de sua base e retorna após duas a quatro etapas, com um comandante, um copiloto e quatro tripulantes de cabine. Se faltar alguém da operadora na função necessária, a etapa fica sem equipe.</p>
       {summary?.rotations && <p>A proposta reúne {fmt(summary.rotations["2"] || 0)} jornadas de duas etapas, {fmt(summary.rotations["3"] || 0)} de três e {fmt(summary.rotations["4"] || 0)} de quatro.
-        {" "}A distribuição das funções por base e o limite de cinco jornadas por pessoa permitem até {fmt(summary.max_rotations)} jornadas completas. Os destinos e horários determinam quantas etapas cabem em cada uma.</p>}
+        {" "}A distribuição das funções por companhia e base e o limite de cinco jornadas por pessoa permitem até {fmt(summary.max_rotations)} jornadas completas. Os destinos e horários determinam quantas etapas cabem em cada uma.</p>}
       <p>O cálculo usa os horários realizados em Brasília. A conexão mínima é de 30 minutos. Cada pessoa recebe até uma rotação por dia, cinco na semana, com pelo menos 12 horas entre jornadas. A proposta considera no máximo 8 horas de voo e 9 horas de jornada por rotação e 44 horas de jornada na semana.</p>
-      <p>A confirmação de quem operou cada voo, do vínculo com a companhia, das habilitações e das folgas individuais depende dos registros da operadora.</p>
+      <p>O planejamento usa a companhia que o gestor vinculou à matrícula. A confirmação de quem operou cada voo, das habilitações e das folgas depende dos registros da operadora.</p>
     </details>
     <div className="filters">
       <label>Cobertura<select aria-label="Cobertura" value={scope} onChange={e=>{setScope(e.target.value);setPage(1);}}>

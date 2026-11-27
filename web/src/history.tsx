@@ -1,6 +1,5 @@
 import { useState } from "react";
 import {
-  CheckCheck,
   ChevronRight,
   CalendarDays,
   MapPin,
@@ -192,17 +191,8 @@ export function Overview({ d, go }: { d: Rec; go: (p: string) => void }) {
             <CalendarDays size={22} />
           </div>
           <div>
-            <div className="overline">CENÁRIO DO TCC</div>
-            <h2>Escala de tripulação</h2>
-            <p>23 a 29 de novembro de 2026</p>
-          </div>
-          <div className="version">
-            <CheckCheck size={17} /> Versão {d.version} publicada
-          </div>
-          <p>{d.events} disrupções ativas no exercício</p>
-          <button className="btn subtle" onClick={() => go("escalas")}>
-            Consultar escala
-          </button>
+            <h2>Escalas de tripulação</h2><p>Confira a distribuição das equipes nos voos da ANAC.</p>
+          </div><button className="btn subtle" onClick={()=>go("escala-proposta")}>Revisar proposta</button>
         </section>
       </div>
       <section className="panel">
@@ -214,29 +204,7 @@ export function Overview({ d, go }: { d: Rec; go: (p: string) => void }) {
         </div>
         <Source info={info} />
       </section>
-      {(d.alerts.length > 0 || d.duty_alerts?.length > 0) && (
-        <section className="panel">
-          <div className="section-row">
-            <h2>Alertas do cenário do TCC</h2>
-            <button className="linkbtn" onClick={() => go("disrupcoes")}>
-              Consultar disrupções
-            </button>
-          </div>
-          {d.alerts.map((e: Rec) => (
-            <div className="event" key={e.event_id}>
-              <b>
-                {e.kind} · {e.target}
-              </b>
-              <span>{e.affected.length} voos do exercício impactados</span>
-            </div>
-          ))}
-          {d.duty_alerts?.map((a: string, i: number) => (
-            <div className="event" key={i}>
-              {a}
-            </div>
-          ))}
-        </section>
-      )}
+
     </>
   );
 }

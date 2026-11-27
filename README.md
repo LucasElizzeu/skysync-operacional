@@ -1,6 +1,6 @@
 # SkySync
 
-O painel, o mapa e a consulta de voos abrem na última semana completa disponível no SkySync. O seletor **Semana da ANAC** dá acesso ao histórico desde **21 a 27 de setembro de 2026**. O exercício de replanejamento do TCC utiliza uma escala independente de **23 a 29 de novembro de 2026**, com 259 voos e 192 tripulantes de demonstração em 14 aeroportos.
+O painel, o mapa e a consulta de voos abrem na última semana completa disponível no SkySync. O seletor **Semana da ANAC** dá acesso ao histórico desde **21 a 27 de setembro de 2026**. O código histórico do exercício do TCC conserva uma escala independente de **23 a 29 de novembro de 2026**, com 259 voos e 192 tripulantes de demonstração em 14 aeroportos.
 
 ## Histórico semanal da ANAC
 
@@ -14,23 +14,11 @@ A extração inicial de setembro inclui 16.291 etapas da base mensal Voo Regular
 
 Para reproduzir o recorte, execute `python data/importar_semana.py aeroportos_voos_regulares_brasil.txt VRA_20269.csv`. A aplicação instala o pacote `backend/semana_vra.json.gz` no PostgreSQL em uma transação e verifica os totais por situação. Os hashes SHA-256 dos dois insumos estão em `/api/vra/info`. As versões de escala, o fechamento de Manaus e a auditoria do TCC usam suas próprias tabelas.
 
-## Acesso na nuvem pelo Render
+## Acesso nesta versão local
 
-Na tela inicial, **Criar conta** abre o cadastro de Leitor ou Gestor. Cada pessoa informa seu e-mail e escolhe uma senha de pelo menos 12 caracteres. O Leitor recebe acesso ao concluir o cadastro. Para cadastrar um Gestor, um gestor autenticado abre **Cadastros do TCC → Convidar gestor → Copiar ID** e envia o código ao convidado em particular. O convite global é gerado pelo servidor uma vez, persiste no PostgreSQL e é verificado antes da criação da conta. As contas existentes continuam com seu perfil original. [Abrir cadastro](https://skysync-operacional.onrender.com/#criar-conta)
+O Gestor cadastra uma pessoa em **Tripulantes**, escolhe **Convidar** na linha da matrícula e informa o e-mail. O código individual vale por 48 horas e só pode ser usado uma vez. Emitir outro convite para a matrícula substitui o anterior. A pessoa escolhe **Criar conta → Acesso Tripulante**, informa o mesmo e-mail e o código, e define a senha. Contas do antigo perfil Leitor mantêm o e-mail e a senha e passam a exigir um convite antes de mostrar dados de escala.
 
-O serviço Docker roda no Render e o PostgreSQL 17 no projeto `skysync-operacional` do Neon Free, ambos em Oregon. A variável secreta `SKYSYNC_NEON_URL` no Render guarda a conexão direta ao Neon com TLS. Ao criar um novo serviço a partir do Blueprint, forneça essa variável no painel do Render. A instalação local usa `DATABASE_URL`. O endereço da publicação é [SkySync Operacional](https://skysync-operacional.onrender.com/).
-
-Entre com `gestor@skysync.demo` ou `leitor@skysync.demo`. Cada perfil tem uma senha própria gerada pelo Render. O titular do serviço pode consultá-las em **skysync-operacional → Environment**, nas variáveis `SKYSYNC_GESTOR_PASSWORD` e `SKYSYNC_LEITOR_PASSWORD`. Para trocar uma delas, defina um novo valor com pelo menos 12 caracteres e faça o deploy. A aplicação encerra as sessões daquela conta ao aplicar a troca.
-
-O Render usa `/api/live` para verificar se o processo responde. A inicialização valida o banco e `/api/health` permite testar a conexão sob demanda. Essa configuração permite ao banco entrar em repouso durante a inatividade. O site pode levar cerca de um minuto para despertar. O Neon Free oferece 1 GB e 100 CU-h por mês por projeto, sem expiração fixa em 30 dias. [Condições do Render Free](https://render.com/docs/free) · [Condições do Neon Free](https://neon.com/pricing)
-
-O recibo da migração está no Neon, em `skysync_cutover.receipt`. A coluna `backup` contém a cópia compactada em formato custom do PostgreSQL, produzida no momento da troca. A consulta abaixo confere o arquivo e recupera as contagens daquele momento.
-
-```sql
-SELECT report->'rows' AS registros_na_migracao,
-       encode(sha256(backup), 'hex') = report->>'archive_sha256' AS backup_integro
-FROM skysync_cutover.receipt;
-```
+Em **Escala proposta**, o Gestor recalcula a distribuição e revisa **Publicar escalas individuais**. A confirmação publica as jornadas da semana ANAC. Em **Tripulantes → Publicar período** é possível registrar uma jornada futura a partir da programação confirmada pela operadora, registrar reserva ou folga e ajustar a apresentação de uma jornada. Cada publicação gera avisos apenas para as matrículas envolvidas. A aplicação usa horários locais de cada aeroporto.
 
 ## Executar no Windows
 
@@ -56,20 +44,12 @@ O serviço inicia após a verificação de disponibilidade do PostgreSQL. Para e
 | Acesso | E-mail | Senha |
 |---|---|---|
 | Gestor | `gestor@skysync.demo` | `SkySync@2026` |
-| Leitor | `leitor@skysync.demo` | `SkySync@2026` |
+| Tripulante · 9101 · Azul (AZU) | `tripulante@skysync.demo` | `SkySync@2026` |
+| Tripulante · 9107 · LATAM Brasil (TAM) | `tripulante2@skysync.demo` | `SkySync@2026` |
 
-Selecione o perfil e abra **Contas de demonstração → Preencher credenciais**. O servidor autentica a conta e verifica o perfil. O Leitor consulta as escalas publicadas, a malha, as evidências de cobertura e os alertas. As respostas de leitura omitem matrículas, históricos individuais, propostas e decisões internas.
+Nesta cópia, as contas de tripulante foram ativadas por convites individuais em um banco de teste com 12 pessoas. Para reproduzir os exemplos em uma instalação local nova, inicie o servidor e execute `python preparar_teste_local.py` em outro terminal na pasta do projeto. Em instalações novas, o script usa as matrículas geradas pelo cadastro, os voos da semana de setembro e cria uma reserva e uma folga por conta para os dias seguintes. A opção **Contas de demonstração → Preencher credenciais** preenche a primeira conta do perfil escolhido.
 
-## Apresentar o fechamento de Manaus
-
-1. Entre como Gestor. Em **Disrupções → Registrar disrupção**, use o fechamento de **MAO**, em **23/11, das 06h00 às 10h30**, no horário de Manaus. Selecione **Identificar voos impactados**.
-2. Confira seis trechos com impacto direto e três afetados por conexão. O voo **SS1000** liga Manaus a Belém. O atraso na chegada da equipe afeta o **SS1001**, de Belém, no Pará, a São Luís, no Maranhão. Confirme o registro.
-3. Em **Replanejamento**, solicite o recálculo. Consulte os horários anteriores e propostos, a cobertura, os tripulantes realocados, as folgas, a variação individual de horas e a necessidade de reposicionamento. A execução de referência mantém os 259 voos cobertos e realoca 16 tripulantes.
-4. Revise os valores em **Conformidade por regra**. Para demonstrar o bloqueio, anote as matrículas de um voo da proposta, abra **Ajustar tripulação**, retire um tripulante e justifique. A revalidação identifica a composição insuficiente. Restaure a equipe para prosseguir.
-5. Selecione **Publicar escala**, leia o resumo do impacto, registre a justificativa e clique em **Confirmar e publicar**. Saia e entre como Leitor. Em **Escalas do TCC**, busque **SS1000** e compare a versão vigente com a anterior. A partida proposta é às **10h30**.
-6. Como Gestor, use **PDF** ou **CSV** nas telas de escalas, conformidade e auditoria. A auditoria registra os eventos, os parâmetros, a versão das regras e a decisão humana.
-
-Uma proposta rejeitada continua no histórico. O Gestor pode retirar uma disrupção pendente do cenário com justificativa. A mudança de entradas torna as propostas anteriores desatualizadas para publicação.
+A área **Minha escala** mostra a próxima apresentação, a agenda, o histórico individual e as mudanças publicadas, com opção **Já vi**. No cabeçalho, escolha **Claro**, **Escuro** ou **Tema do dispositivo**. A escolha é salva no navegador.
 
 ## Referência histórica de cobertura comercial em 2025
 
@@ -100,15 +80,15 @@ O recorte acadêmico usa tripulação simples, jatos domésticos, operação diu
 
 ### Escala proposta sobre os voos da ANAC
 
-Em **Escala proposta**, consulte o planejamento do SkySync para as etapas realizadas de 21 a 27 de setembro de 2026 e filtre por aeroporto e cobertura. O Gestor pode consultar a equipe de cada voo, filtrar por matrícula e recalcular a distribuição após atualizar o cadastro. O Leitor consulta a quantidade de pessoas por voo.
+Em **Escala proposta**, consulte o planejamento do SkySync para as etapas realizadas de 21 a 27 de setembro de 2026 e filtre por aeroporto e cobertura. O Gestor pode consultar a equipe de cada voo, filtrar por matrícula e recalcular a distribuição após atualizar o cadastro. O Tripulante consulta as próprias jornadas publicadas em **Minha escala**.
 
-Cada equipe reúne um comandante, um copiloto e quatro profissionais de cabine. O cálculo compara cinco estratégias de seleção de jornadas com duas a quatro etapas da mesma companhia e retorno à base. Considera conexão mínima de 30 minutos, descanso de 12 horas, até 8 horas de voo e 9 horas de jornada por rotação, uma jornada por dia, cinco jornadas e 44 horas de jornada por semana. Com os 900 tripulantes, a cobertura passou de 1.108 para 1.899 das 15.615 etapas realizadas. O PostgreSQL conserva a distribuição anterior a cada revisão. A escala efetivamente cumprida depende dos registros da operadora.
+Cada equipe reúne um comandante, um copiloto e quatro profissionais de cabine da mesma companhia e base. A companhia fica vinculada à matrícula em todas as jornadas. O cálculo compara cinco estratégias de seleção de jornadas com duas a quatro etapas e retorno à base. Considera conexão mínima de 30 minutos, descanso de 12 horas, até 8 horas de voo e 9 horas de jornada por rotação, uma jornada por dia, cinco jornadas e 44 horas de jornada por semana. O PostgreSQL conserva a distribuição anterior a cada revisão. A escala efetivamente cumprida depende dos registros da operadora.
 
 ### Carga de arquivos
 
-No perfil Gestor, abra **Tripulantes → Cadastrar tripulante** e informe matrícula, nome, sobrenome, cargo, base e situação. Para cadastrar várias pessoas, use **Importar em lote → Validar arquivo** e confira as contagens antes de **Confirmar importação**. O cadastro conserva zeros iniciais e impede duplicidade de matrícula. Em **Escala proposta → Recalcular proposta**, o sistema considera o cadastro atualizado.
+No perfil Gestor, abra **Tripulantes → Cadastrar tripulante** e informe nome, sobrenome, cargo, companhia operadora, base e situação. Ao salvar, o SkySync atribui uma matrícula aleatória de oito dígitos e mostra a linha do novo tripulante para gerar o convite. Para cadastrar várias pessoas, use **Importar em lote → Validar arquivo**. O TXT aceita o cabeçalho `ID | Nome | Sobrenome | Cargo | Base | Status | Companhia` com o código ICAO da operadora. Arquivos antigos com seis colunas continuam aceitos. Para completar um cadastro pendente, use **Vincular companhia** na linha da matrícula. Esse vínculo retira jornadas anteriores com trechos incompatíveis e registra a alteração no histórico individual. Recalcule e publique a proposta para distribuir as novas jornadas.
 
-Em **Cadastros do TCC → Importar**, escolha aeroportos, voos, tripulantes ou escalas, selecione CSV ou JSON e use **Usar exemplo** para ver o formato. Arquivos CSV usam vírgula como separador e cabeçalho na primeira linha. Listas e objetos em campos CSV usam JSON, com o escape padrão de aspas de CSV. JSON usa uma lista de objetos.
+Na versão histórica do exercício, a tela de importação oferecia aeroportos, voos, tripulantes ou escalas, selecione CSV ou JSON e use **Usar exemplo** para ver o formato. Arquivos CSV usam vírgula como separador e cabeçalho na primeira linha. Listas e objetos em campos CSV usam JSON, com o escape padrão de aspas de CSV. JSON usa uma lista de objetos.
 
 A prévia exibe até cinco registros válidos e informa a linha e o motivo de cada rejeição. A confirmação aplica o lote completo ao cenário de trabalho. Uma nova publicação exige revisão. No intercâmbio, horários de voos usam minutos desde **23/11/2026 às 00h00 em Manaus**. No formulário de edição, o mesmo valor é selecionado por dia e horário.
 
@@ -127,6 +107,8 @@ O cálculo sobre o subgrafo e o cálculo sobre a malha semanal inteira alcançar
 A memória é a maior RSS amostrada no processo durante o cálculo. A energia resulta de **tempo de CPU × 15 W ÷ 3.600**, em Wh. A potência de 15 W é uma hipótese do experimento. Os tempos e a memória são medidos; o consumo elétrico é estimado. Os dados completos, parâmetros, plataforma e limites inferiores do solver estão em `benchmark.json`. Para repetir, execute `python benchmark.py` no ambiente do back-end.
 
 ## Verificação e desenvolvimento
+
+Os parágrafos a seguir documentam medições das versões anteriores.
 
 Os 35 testes de cadastro, permissões, regras, malha, cobertura, semana da ANAC e API passaram com PostgreSQL. Os casos incluem transição entre arquivos mensais, recuperação após falha de importação, cadastro manual, matrícula duplicada, escrita recusada ao Leitor, proteção dos dados individuais, preservação de propostas anteriores, exportações, ajuste inválido, timeout e reversão integral da publicação quando a auditoria falha.
 

@@ -1,1 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44"><rect width="44" height="44" rx="12" fill="#08796f"/><g fill="#fff"><path d="m7 25 28-15-9 25-5-11-6 6z"/><path d="m8 16 10-4-3 5-7 3z" opacity=".75"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44">
+  <defs>
+    <g id="mostrador">
+      <circle cx="22" cy="22" r="21" fill="#073e40"/>
+      <g fill="none" stroke="#67c8ac">
+        <circle cx="22" cy="22" r="18" stroke-width="1.6"/>
+        <circle cx="22" cy="22" r="11" stroke-opacity=".65"/>
+        <path d="M22 4v36M4 22h36" stroke-opacity=".35"/>
+      </g>
+      <g fill="#c2f9d9">
+        <circle cx="13" cy="17" r="1.65"/>
+        <circle cx="29" cy="30" r="1.45"/>
+      </g>
+    </g>
+    <g id="feixe">
+      <path d="M22 22 22 5a17 17 0 0 1 12 5Z" fill="#5ae6ad" fill-opacity=".32"/>
+      <path d="M22 22 34 10" stroke="#abffd6" stroke-width="2.3" stroke-linecap="round"/>
+      <circle cx="22" cy="22" r="2" fill="#e1fff0"/>
+    </g>
+  </defs>
+  <use href="#mostrador"/>
+  <use href="#feixe"/>
+</svg>

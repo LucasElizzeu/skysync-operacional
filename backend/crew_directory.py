@@ -1,7 +1,9 @@
 """Pré-cadastro de pessoal do TXT, independente de versões de escala."""
 import re
+import secrets
 from collections import Counter
 
+from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 
 SCHEMA = """
@@ -12,35 +14,57 @@ SCHEMA = """
         role text NOT NULL CHECK (role IN ('Comandante','Copiloto','Tripulante de Cabine')),
         base text NOT NULL CHECK (base ~ '^[A-Z]{3}$'),
         status text NOT NULL CHECK (status IN ('Disponível','Reserva'))
-    )
+    );
+    ALTER TABLE crew_directory ADD COLUMN IF NOT EXISTS company text CHECK (company ~ '^[A-Z]{3}$');
+    ALTER TABLE crew_directory ADD COLUMN IF NOT EXISTS registration_key uuid UNIQUE
 """
-COLUMNS = ("id", "first_name", "last_name", "role", "base", "status")
+MEMBER_FIELDS = ("first_name", "last_name", "role", "base", "status", "company")
+COLUMNS = ("id", *MEMBER_FIELDS)
+PUBLIC_COLUMNS = ", ".join(COLUMNS)
 HEADER = ["ID", "Nome", "Sobrenome", "Cargo", "Base", "Status"]
 ROLES = {"Comandante", "Copiloto", "Tripulante de Cabine"}
 
 
+def companies(con):
+    return [r["code"] for r in con.execute("""SELECT DISTINCT jsonb_array_elements_text(info->'companies') AS code
+        FROM vra_weeks ORDER BY code""")]
+
+
 def person(fields):
-    cid, first, last, role, base, status = (value.strip() for value in fields)
+    first, last, role, base, status = (value.strip() for value in fields[:5])
+    company = fields[5].strip().upper() if len(fields) == 6 else None
+    if company is not None and not re.fullmatch(r"[A-Z]{3}", company):
+        raise ValueError("Informe o código ICAO da companhia operadora com três letras.")
     base = base.upper()
-    if not re.fullmatch(r"[0-9]{1,20}", cid):
-        raise ValueError("Informe uma matrícula com até 20 dígitos.")
     if not all(1 <= len(v) <= 120 and v.isprintable() for v in (first,last)):
         raise ValueError("Confira o nome e o sobrenome.")
     if role not in ROLES or status not in {"Disponível", "Reserva"}:
         raise ValueError("Cargo ou situação inválidos.")
     if not re.fullmatch(r"[A-Z]{3}",base):
         raise ValueError("Informe o código IATA da base.")
-    return dict(zip(COLUMNS,(cid,first,last,role,base,status)))
+    return dict(zip(MEMBER_FIELDS,(first,last,role,base,status,company)))
 
 
-def add(con, fields):
+def add(con, fields, registration_key=None):
     row = person(fields)
+    if row["company"] not in companies(con):
+        raise ValueError("Selecione uma companhia operadora do cadastro ANAC.")
     if not con.execute("SELECT 1 FROM vra_airports WHERE iata=%s",(row["base"],)).fetchone():
         raise ValueError("A base indicada não consta no cadastro de aeroportos.")
-    added = con.execute("""INSERT INTO crew_directory(id,first_name,last_name,role,base,status)
-                           VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO NOTHING RETURNING id""",
-                        tuple(row[k] for k in COLUMNS)).fetchone()
-    return row if added else None
+    for _ in range(12):
+        cid = str(10_000_000 + secrets.randbelow(90_000_000))
+        added = con.execute("""INSERT INTO crew_directory(id,first_name,last_name,role,base,status,company,registration_key)
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id""",
+            (cid, *(row[k] for k in MEMBER_FIELDS), registration_key)).fetchone()
+        if added:
+            return added["id"], True
+        if registration_key:
+            prior = con.execute("SELECT * FROM crew_directory WHERE registration_key=%s",(registration_key,)).fetchone()
+            if prior:
+                if any(prior[k] != row[k] for k in MEMBER_FIELDS):
+                    raise HTTPException(409,"Este cadastro já foi salvo com outros dados. Confira a lista de tripulantes.")
+                return prior["id"], False
+    raise HTTPException(503,"Não foi possível gerar a matrícula agora. Tente salvar novamente.")
 
 
 def parse(content):
@@ -50,8 +74,9 @@ def parse(content):
     for number, line in enumerate(content.lstrip("\ufeff").splitlines(), 1):
         parts = [value.strip() for value in line.split("|")]
         if not in_table:
-            if parts == HEADER:
+            if parts in (HEADER, HEADER + ["Companhia"]):
                 in_table = True
+                width = len(parts)
             elif len(parts) > 1:
                 raise ValueError(f"Linha {number}: confira o cabeçalho do arquivo.")
             continue
@@ -62,10 +87,12 @@ def parse(content):
             continue
         if ended and len(parts) == 1:
             continue
-        if ended or len(parts) != len(COLUMNS):
-            raise ValueError(f"Linha {number}: esperados seis campos separados por |.")
+        if ended or len(parts) != width:
+            raise ValueError(f"Linha {number}: esperados {width} campos separados por |.")
         try:
-            row = person(parts)
+            if not re.fullmatch(r"[0-9]{1,20}", parts[0]):
+                raise ValueError("Informe uma matrícula com até 20 dígitos.")
+            row = {"id": parts[0], **person(parts[1:])}
         except ValueError as exc:
             raise ValueError(f"Linha {number}: {exc}") from exc
         if row["id"] in seen:
@@ -85,6 +112,9 @@ def import_file(con, content, confirm):
     missing = sorted({r["base"] for r in rows} - known_bases)
     if missing:
         raise ValueError("Bases ausentes do cadastro de aeroportos: " + ", ".join(missing))
+    unknown = {r["company"] for r in rows if r["company"]} - set(companies(con))
+    if unknown:
+        raise ValueError("Companhias ausentes do cadastro ANAC: " + ", ".join(sorted(unknown)))
     current = {r["id"]: r for r in con.execute(
         "SELECT * FROM crew_directory WHERE id = ANY(%s)", ([r["id"] for r in rows],)
     )}
@@ -93,12 +123,12 @@ def import_file(con, content, confirm):
         previous = current.get(row["id"])
         if previous is None:
             new.append(row)
-        elif previous != row:
+        elif any(previous[k] != row[k] for k in COLUMNS if k != "company" or row[k] is not None):
             raise ValueError(f"Matrícula {row['id']} já cadastrada com dados diferentes. Confira o arquivo.")
     if confirm and new:
         con.execute("""
-            INSERT INTO crew_directory (id,first_name,last_name,role,base,status)
-            SELECT id,first_name,last_name,role,base,status
+            INSERT INTO crew_directory (id,first_name,last_name,role,base,status,company)
+            SELECT id,first_name,last_name,role,base,status,company
             FROM jsonb_populate_recordset(NULL::crew_directory,%s)
         """, (Jsonb(new),))
     return dict(total=len(rows), new=len(new), existing=len(current),
@@ -106,8 +136,8 @@ def import_file(con, content, confirm):
 
 
 def listing(con, q, page):
-    where = " WHERE strpos(lower(concat_ws(' ',id,first_name,last_name,role,base,status)),lower(%s))>0"
+    where = " WHERE strpos(lower(concat_ws(' ',id,first_name,last_name,role,base,status,company)),lower(%s))>0"
     total = con.execute("SELECT count(*) n FROM crew_directory" + where, (q,)).fetchone()["n"]
-    items = con.execute("SELECT * FROM crew_directory" + where + " ORDER BY id LIMIT 20 OFFSET %s",
+    items = con.execute(f"SELECT {PUBLIC_COLUMNS} FROM crew_directory" + where + " ORDER BY id LIMIT 20 OFFSET %s",
                         (q, (page - 1) * 20)).fetchall()
-    return dict(total=total, items=items)
+    return dict(total=total, items=items, companies=companies(con))

@@ -29,19 +29,15 @@ import {
 import { WeekMap, fmt, period } from "./history";
 export function Login({
   onLogin,
-  dark,
-  toggle,
 }: {
   onLogin: (a: Account) => void;
-  dark: boolean;
-  toggle: () => void;
 }) {
   const { data: referenceInfo, error: referenceError } =
     useData<Rec>("vra/info");
   const [registering, setRegistering] = useState(
       location.hash === "#criar-conta",
     ),
-    [role, setRole] = useState<Role>(registering ? "Leitor" : "Gestor"),
+    [role, setRole] = useState<Role>(registering ? "Tripulante" : "Gestor"),
     [email, em] = useState(""),
     [password, pw] = useState(""),
     [confirmation, confirm] = useState(""),
@@ -61,7 +57,7 @@ export function Login({
     function navigate() {
       const create = location.hash === "#criar-conta";
       setRegistering(create);
-      setRole(create ? "Leitor" : "Gestor");
+      setRole(create ? "Tripulante" : "Gestor");
       pw("");
       confirm("");
       setManagerId("");
@@ -84,7 +80,7 @@ export function Login({
       const account = registering
         ? await api<Account>("register", {
             ...credentials,
-            ...(role === "Gestor" ? { manager_id: managerId.trim() } : {}),
+            ...(role === "Gestor" ? { manager_id: managerId.trim() } : { invitation: managerId.trim() }),
           })
         : await api<Account>("login", credentials);
       onLogin(account);
@@ -114,7 +110,7 @@ export function Login({
         </div>
         <div className="actionrow">
           <span className="badge">Histórico ANAC</span>
-          <Theme dark={dark} toggle={toggle} />
+          <Theme />
         </div>
       </header>
       <main className="login-grid">
@@ -183,7 +179,7 @@ export function Login({
             <fieldset className="roles">
               <legend>Perfil de acesso</legend>
               <div className="role-grid">
-                {(["Gestor", "Leitor"] as Role[]).map((r) => (
+                {(["Gestor", "Tripulante"] as Role[]).map((r) => (
                   <label
                     className={"role-card " + (role === r ? "chosen" : "")}
                     key={r}
@@ -214,8 +210,8 @@ export function Login({
                     <strong>Acesso {r}</strong>
                     <small>
                       {r === "Gestor"
-                        ? "Cadastros, disrupções, replanejamento e publicação de escalas."
-                        : "Consulta de voos, alertas e escalas publicadas."}
+                        ? "Cadastro de tripulantes, convites e publicação de escalas."
+                        : "Minha escala, próxima jornada e mudanças publicadas."}
                     </small>
                   </label>
                 ))}
@@ -282,9 +278,9 @@ export function Login({
                     required
                   />
                 </label>
-                {role === "Gestor" && (
+                {(
                   <label className="field">
-                    ID global de gestor
+                    {role==="Gestor" ? "ID global de gestor" : "Convite individual do gestor"}
                     <input
                       type="password"
                       value={managerId}
@@ -292,12 +288,12 @@ export function Login({
                       maxLength={128}
                       onChange={(e) => setManagerId(e.target.value)}
                       required
-                      aria-label="ID global de gestor"
+                      aria-label={role==="Gestor"?"ID global de gestor":"Convite individual do gestor"}
                       aria-invalid={error.startsWith("ID global") || undefined}
                       aria-describedby={error.startsWith("ID global") ? "convite-ajuda erro-acesso" : "convite-ajuda"}
                     />
                     <small className="muted" id="convite-ajuda">
-                      Peça o código de convite a um gestor do SkySync.
+                      {role==="Gestor"?"Peça o código de convite a um gestor do SkySync.":"Use o e-mail para o qual o gestor emitiu o convite da sua matrícula."}
                     </small>
                   </label>
                 )}

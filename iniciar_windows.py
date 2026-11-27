@@ -137,6 +137,8 @@ def run():
                 check=True,
             )
         env = os.environ.copy()
+        for key in ("SKYSYNC_NEON_URL","RENDER","SKYSYNC_PUBLIC_DEPLOYMENT","COOKIE_SECURE","SKYSYNC_AUTO_VRA"):
+            env.pop(key,None)
         env.update(
             DATABASE_URL=f"postgresql://skysync:{secret.read_text().strip()}@127.0.0.1:{pg_port}/postgres",
             PYTHONDONTWRITEBYTECODE="1",
