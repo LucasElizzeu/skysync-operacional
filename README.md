@@ -20,6 +20,8 @@ O Gestor cadastra uma pessoa em **Tripulantes**, escolhe **Convidar** na linha d
 
 Em **Escala proposta**, o Gestor recalcula a distribuição e revisa **Publicar escalas individuais**. A confirmação publica as jornadas da semana ANAC. Em **Tripulantes → Publicar período** é possível registrar uma jornada futura a partir da programação confirmada pela operadora, registrar reserva ou folga e ajustar a apresentação de uma jornada. Cada publicação gera avisos apenas para as matrículas envolvidas. A aplicação usa horários locais de cada aeroporto.
 
+No menu do gestor, **Simulador CP-SAT** permite escolher um voo com equipe na proposta da ANAC e testar um atraso, um cancelamento ou a falta de alguém durante a jornada. Compare a partida, a chegada e a equipe de cada trecho antes e depois. Para testar a substituição quando não houver outra pessoa disponível, marque **Incluir nesta simulação uma reserva de teste**. Cada cálculo usa uma cópia da rotação e termina ao mostrar o resultado. As escalas individuais continuam sob controle do fluxo de publicação.
+
 ## Executar no Windows
 
 1. Extraia a pasta inteira do ZIP em um local onde você possa gravar arquivos.

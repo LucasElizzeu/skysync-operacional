@@ -146,7 +146,16 @@ def affected_legs(data, event):
     return sorted(affected, key=lambda row: row["id"])
 
 
-def solve(data, events, edited, params):
+def catalog_available(person, seq, start, end, day):
+    if (any(f["aircraft"] not in person["types"] for f in seq)
+            or end - day * 1440 > person["available_until"]):
+        return False
+    free_at = R["operational"]["day_off_start_minutes"]
+    return not any(start < (d+1)*1440 + free_at and end > d*1440 + free_at - R["min_rest_minutes"]
+                   for d in person["days_off"])
+
+
+def solve(data, events, edited, params, *, available=None):
     started = time.perf_counter()
     cpu = time.process_time()
     process = psutil.Process()
@@ -186,17 +195,11 @@ def solve(data, events, edited, params):
                     or c["base"] != seq[-1]["dest"]
                 ):
                     continue
-                if (
-                    any(f["aircraft"] not in c["types"] for f in seq)
-                    or end - day * 1440 > c["available_until"]
-                ):
-                    continue
-                free_at = R["operational"]["day_off_start_minutes"]
-                if any(
-                    start < (d + 1) * 1440 + free_at
-                    and end > d * 1440 + free_at - R["min_rest_minutes"]
-                    for d in c["days_off"]
-                ):
+                if available is not None:
+                    eligible_now = available(cid, start, end)
+                else:
+                    eligible_now = catalog_available(c, seq, start, end, day)
+                if not eligible_now:
                     continue
                 if any(
                     e["kind"] == "Indisponibilidade de tripulante"
@@ -216,7 +219,7 @@ def solve(data, events, edited, params):
                 eligible.append(x)
                 choices[cid].append((group, x, day, start, end, fly))
                 change = sum(cid not in data["flights"][f["id"]]["crew"] for f in seq)
-                penalties.append(WEIGHTS["change"] * change * x)
+                penalties.append((WEIGHTS["change"] * change + c.get("assignment_penalty", 0)) * x)
             model.add(sum(eligible) == count * (1 - missed))
     for cid, options in choices.items():
         c = people[cid]
@@ -230,16 +233,17 @@ def solve(data, events, edited, params):
         )
         new_flight = sum(x * fly for _, x, _, _, _, fly in options)
         new_work = sum(x * (end - start) for _, x, _, start, end, _ in options)
-        for previous, cap in [
-            (c["prev_month"], R["max_month_flight_minutes"]),
-            (c["prev_quarter"], R["operational"]["max_quarter_flight_minutes"]),
-            (c["prev_year"], R["max_year_flight_minutes"]),
+        for field, cap in [
+            ("prev_month", R["max_month_flight_minutes"]),
+            ("prev_quarter", R["operational"]["max_quarter_flight_minutes"]),
+            ("prev_year", R["max_year_flight_minutes"]),
         ]:
-            model.add(previous + fixed_flight + new_flight <= cap)
+            if field in c:
+                model.add(c[field] + fixed_flight + new_flight <= cap)
         model.add(
             fixed_work + new_work
             <= min(
-                R["max_week_duty_minutes"], R["max_month_duty_minutes"] - c["prev_duty"]
+                R["max_week_duty_minutes"], R["max_month_duty_minutes"] - c.get("prev_duty", 0)
             )
         )
         for a, b in combinations(options, 2):

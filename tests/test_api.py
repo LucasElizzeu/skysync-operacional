@@ -52,6 +52,73 @@ def clients(monkeypatch):
             )
 
 
+def test_simulador_cpsat_jornada_real(clients):
+    from backend.store import db
+    from psycopg.types.json import Jsonb
+
+    manager, reader = clients
+    path = "/api/simulador"
+    assert reader.get(path).status_code == 403
+    assert manager.get(path).json()["days"] == []
+    crew = [str(i) for i in range(100,106)]
+    roles = ["Comandante","Copiloto"]+["Tripulante de Cabine"]*4
+    day = "2026-09-21"
+    def insert_person(con, cid, role, company):
+        con.execute("""INSERT INTO crew_directory(id,first_name,last_name,role,base,status,company)
+            VALUES (%s,'Pessoa',%s,%s,'MAO','Disponível',%s)""",(cid,cid,role,company))
+
+    with db() as con:
+        for cid, role in zip(crew,roles):
+            insert_person(con,cid,role,"AZU")
+        insert_person(con,"106","Comandante","TAM")
+        insert_person(con,"107","Comandante","AZU")
+        con.execute("INSERT INTO member_days VALUES ('107',%s,%s)",
+                    (day,Jsonb({"source":"Gestor","kind":"Folga"})))
+        con.execute("INSERT INTO vra_proposal_summary(id,summary) VALUES (1,%s)",
+                    (Jsonb({"start":day,"end":"2026-09-27"}),))
+        for fid,origin,dest,dep,arr in [(1,"MAO","BEL","08:00","09:00"),(2,"BEL","MAO","09:35","10:35")]:
+            con.execute("""INSERT INTO vra_proposal_legs(id,day,company,number,origin,dest,dep,arr,crew,rotation_id)
+                VALUES (%s,%s,'AZU',%s,%s,%s,%s,%s,%s,1)""",
+                (fid,day,str(fid),origin,dest,day+" "+dep,day+" "+arr,crew))
+
+    options = manager.get(path).json()
+    assert options["days"] == [day] and set(options["people"]) == set(crew)
+    base = dict(version=options["version"],flight_id=1)
+    def scenario(kind, **fields):
+        response = manager.post(path,json={**base,"kind":kind,**fields})
+        assert response.status_code == 200, response.text
+        assert response.json()["solver"] == "OPTIMAL"
+        return response.json()["legs"]
+
+    assert reader.post(path,json={**base,"kind":"Atraso"}).status_code == 403
+    delayed = scenario("Atraso",delay=60)
+    assert [l["before"]["dep"][11:16] for l in delayed] == ["08:00","09:35"]
+    assert [l["after"]["dep"][11:16] for l in delayed] == ["09:00","10:30"]
+    assert all(l["after"]["crew"] == crew for l in delayed)
+    cancelled = scenario("Cancelamento")
+    assert cancelled[0]["after"] is None and cancelled[0]["status"] == "Cancelado"
+    assert cancelled[1]["status"] == "Sem equipe"
+    kind = "Indisponibilidade de tripulante"
+    assert all(l["status"] == "Sem equipe" for l in scenario(kind,member_id="100"))
+    def replacement(use_test_reserve, expected):
+        for leg in scenario(kind,member_id="100",test_reserve=use_test_reserve):
+            assert set(leg["after"]["crew"]) == set(crew[1:]) | {expected}
+    replacement(True,"reserva-teste")
+    assert manager.post(path,json={**base,"kind":kind,"member_id":"106"}).status_code == 422
+    assert manager.post(path,json={**base,"kind":"Atraso","version":"2025-01-01T00:00:00Z"}).status_code == 409
+    with db() as con:
+        assert con.execute("SELECT entry->>'kind' AS kind FROM member_days").fetchall() == [{"kind":"Folga"}]
+        reserve = {"kind":"Reserva","source":"Gestor","report":day+"T06:00:00-03:00","end":day+"T12:30:00-03:00"}
+        con.execute("UPDATE member_days SET entry=%s WHERE member_id='107'",(Jsonb(reserve),))
+    replacement(False,"107")
+    replacement(True,"107")
+    with db() as con:
+        assert con.execute("SELECT crew FROM vra_proposal_legs ORDER BY id").fetchall() == [{"crew":crew}]*2
+        assert con.execute("SELECT entry FROM member_days").fetchall() == [{"entry":reserve}]
+        assert not con.execute("SELECT 1 FROM member_changes").fetchone()
+    assert manager.get(path).json() == options
+
+
 def test_historico_vra_e_cadastro_do_txt(clients):
     manager, reader = clients
     from backend.store import db

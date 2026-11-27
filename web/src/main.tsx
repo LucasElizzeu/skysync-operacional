@@ -28,6 +28,7 @@ import { Airports, Flights, Network, Overview, period } from "./history";
 import { MapPin } from "lucide-react";
 import { CrewDirectory } from "./crew-directory";
 import { ProposedRoster } from "./proposed-roster";
+import { RosterSimulator } from "./roster-simulator";
 import { Audit } from "./operations";
 import "./style.css";
 import "./navy.css";
@@ -38,6 +39,7 @@ const pages = [
   { id: "cobertura", name: "Aeroportos", icon: MapPin },
   { id: "voos", name: "Voos", icon: Plane },
   { id: "escala-proposta", name: "Escala proposta", icon: ClipboardList },
+  { id: "simulador", name: "Simulador CP-SAT", icon: Activity, private: true },
   { id: "tripulantes", name: "Tripulantes", icon: Users, private: true },
   { id: "auditoria", name: "Auditoria", icon: ClipboardList, private: true },
 ];
@@ -216,6 +218,7 @@ function Console({
               {page === "cobertura" && <Airports key={d.vra.start} info={d.vra} />}
               {page === "voos" && <Flights key={d.vra.start} info={d.vra} />}
               {page === "escala-proposta" && <ProposedRoster manager={manager} />}
+              {page === "simulador" && manager && <RosterSimulator />}
               {page === "tripulantes" && <CrewDirectory airports={d.vra.airports} />}
               {page==="tripulantes" && <button className="btn subtle" onClick={()=>setInviteOpen(true)}>Convidar gestor</button>}
               {inviteOpen && <ManagerInvitation close={()=>setInviteOpen(false)}/>}

@@ -8,7 +8,7 @@ import re
 import secrets
 from collections import Counter
 from contextlib import asynccontextmanager, suppress
-from datetime import date, time as clock_time
+from datetime import date, datetime, time as clock_time
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
@@ -29,7 +29,7 @@ from fastapi.staticfiles import StaticFiles
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import personal, catalog, coverage, crew_directory, vra, vra_proposal, vra_sync
+from . import personal, catalog, coverage, crew_directory, roster_simulation, vra, vra_proposal, vra_sync
 from .domain import EPOCH, KINDS, RULES, active, compare, duties, overview, stamp
 from .optimizer import affected_legs, solve
 from .store import (
@@ -826,6 +826,28 @@ def recalculate_vra_proposal(u=Depends(manager)):
         audit(con,u["email"],"Revisão da escala proposta","Distribuição semanal conferida.",
               {"etapas com equipe":summary["assigned"],"tripulantes":summary["used"]})
         return summary
+
+
+class RosterScenario(BaseModel):
+    version: datetime
+    flight_id: int = Field(gt=0)
+    kind: Literal["Atraso","Cancelamento","Indisponibilidade de tripulante"]
+    delay: int = Field(default=60,ge=1,le=720)
+    member_id: str | None = Field(default=None,max_length=20)
+    test_reserve: bool = False
+
+
+@app.get("/api/simulador")
+def simulation_options(day: date | None = None, u=Depends(manager)):
+    with db() as con:
+        return roster_simulation.choices(con, day)
+
+
+@app.post("/api/simulador")
+def simulate_roster(b: RosterScenario, u=Depends(manager)):
+    with db() as con:
+        context = roster_simulation.load(con, b)
+    return roster_simulation.simulate(context, b)
 
 
 class Event(BaseModel):

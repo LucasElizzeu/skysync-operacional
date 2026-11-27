@@ -41,6 +41,7 @@ export function ProposedRoster({ manager }: { manager: boolean }) {
       {manager && <button className="primary" disabled={busy} onClick={recalculate}>{busy ? "Recalculando…" : "Recalcular proposta"}</button>}
     </div>
     <p>Os trechos e horários realizados vêm do histórico VRA da ANAC. As equipes são uma proposta de planejamento do SkySync.</p>
+    {manager && <a className="linkbtn" href="#simulador">Simular uma disrupção com CP-SAT</a>}
     <Feedback>{calcError}</Feedback><Feedback ok>{notice}</Feedback>
     {summary && manager && <button className="btn subtle" onClick={()=>setConfirm(true)}>Publicar escalas individuais</button>}
     {confirm && summary && <Modal title="Publicar escalas individuais" close={()=>setConfirm(false)}>

@@ -42,3 +42,5 @@
   .crew-header{display:grid;grid-template-columns:1fr auto;row-gap:10px}.crew-actions{display:contents}
   .crew-header .theme-picker{grid-column:1/-1;grid-row:2;justify-self:start}.crew-header .btn{grid-row:1;grid-column:2}
 }
+.sim-reserve{display:flex;align-items:center;gap:.65rem;margin:1rem 0;line-height:1.45}
+.sim-reserve input{width:1.15rem;height:1.15rem;flex:none}
