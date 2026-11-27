@@ -18,9 +18,9 @@ Para reproduzir o recorte, execute `python data/importar_semana.py aeroportos_vo
 
 O Gestor cadastra uma pessoa em **Tripulantes**, escolhe **Convidar** na linha da matrícula e informa o e-mail. O código individual vale por 48 horas e só pode ser usado uma vez. Emitir outro convite para a matrícula substitui o anterior. A pessoa escolhe **Criar conta → Acesso Tripulante**, informa o mesmo e-mail e o código, e define a senha. Contas do antigo perfil Leitor mantêm o e-mail e a senha e passam a exigir um convite antes de mostrar dados de escala.
 
-Em **Escala proposta**, o Gestor recalcula a distribuição e revisa **Publicar escalas individuais**. A confirmação publica as jornadas da semana ANAC. Em **Tripulantes → Publicar período** é possível registrar uma jornada futura a partir da programação confirmada pela operadora, registrar reserva ou folga e ajustar a apresentação de uma jornada. Cada publicação gera avisos apenas para as matrículas envolvidas. A aplicação usa horários locais de cada aeroporto.
+O cadastro atualiza a distribuição da semana e as jornadas individuais automaticamente. Nos registros do TXT sem companhia, o SkySync usa as partidas da base para distribuir as funções entre as operadoras. Cada matrícula recebe uma única companhia. Se a base não possui partidas no período de referência, o vínculo fica pendente.
 
-No menu do gestor, **Simulador CP-SAT** permite escolher um voo com equipe na proposta da ANAC e testar um atraso, um cancelamento ou a falta de alguém durante a jornada. Compare a partida, a chegada e a equipe de cada trecho antes e depois. Para testar a substituição quando não houver outra pessoa disponível, marque **Incluir nesta simulação uma reserva de teste**. Cada cálculo usa uma cópia da rotação e termina ao mostrar o resultado. As escalas individuais continuam sob controle do fluxo de publicação.
+Em **Disrupções e CP-SAT**, escolha a data e o voo, informe o atraso, cancelamento ou tripulante ausente e clique em **Registrar disrupção e realocar**. A ocorrência, os horários, a cobertura, os avisos individuais e o registro de auditoria são gravados juntos. A opção **Apenas simular** permite testar o cenário e uma reserva temporária. Os horários do painel seguem Brasília.
 
 ## Executar no Windows
 
@@ -82,7 +82,7 @@ O recorte acadêmico usa tripulação simples, jatos domésticos, operação diu
 
 ### Escala proposta sobre os voos da ANAC
 
-Em **Escala proposta**, consulte o planejamento do SkySync para as etapas realizadas de 21 a 27 de setembro de 2026 e filtre por aeroporto e cobertura. O Gestor pode consultar a equipe de cada voo, filtrar por matrícula e recalcular a distribuição após atualizar o cadastro. O Tripulante consulta as próprias jornadas publicadas em **Minha escala**.
+Em **Escala proposta**, consulte o planejamento do SkySync para as etapas realizadas de 21 a 27 de setembro de 2026 e filtre por aeroporto e cobertura. O Gestor pode consultar a equipe de cada voo, filtrar por matrícula e consultar a distribuição atualizada pelo cadastro. O Tripulante consulta as próprias jornadas publicadas em **Minha escala**.
 
 Cada equipe reúne um comandante, um copiloto e quatro profissionais de cabine da mesma companhia e base. A companhia fica vinculada à matrícula em todas as jornadas. O cálculo compara cinco estratégias de seleção de jornadas com duas a quatro etapas e retorno à base. Considera conexão mínima de 30 minutos, descanso de 12 horas, até 8 horas de voo e 9 horas de jornada por rotação, uma jornada por dia, cinco jornadas e 44 horas de jornada por semana. O PostgreSQL conserva a distribuição anterior a cada revisão. A escala efetivamente cumprida depende dos registros da operadora.
 

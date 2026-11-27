@@ -29,7 +29,7 @@ from fastapi.staticfiles import StaticFiles
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import personal, catalog, coverage, crew_directory, roster_simulation, vra, vra_proposal, vra_sync
+from . import personal, catalog, coverage, crew_directory, roster_operations, roster_simulation, vra, vra_proposal, vra_sync
 from .domain import EPOCH, KINDS, RULES, active, compare, duties, overview, stamp
 from .optimizer import affected_legs, solve
 from .store import (
@@ -767,6 +767,7 @@ class CompanyLink(BaseModel):
 def link_company(cid: str, b: CompanyLink, u=Depends(manager)):
     with db() as con:
         withdrawn = personal.set_company(con,cid,b.company)
+        vra_proposal.synchronize(con)
         audit(con,u["email"],"Vínculo de companhia","Companhia da matrícula confirmada.",
               {"matrícula":cid,"companhia":b.company,"jornadas retiradas":withdrawn})
         return {"company":b.company,"withdrawn":withdrawn}
@@ -775,11 +776,13 @@ def link_company(cid: str, b: CompanyLink, u=Depends(manager)):
 @app.post("/api/crew-directory", status_code=201)
 def create_directory_entry(b: DirectoryEntry, u=Depends(manager)):
     with db() as con:
+        con.execute("SELECT pg_advisory_xact_lock(592711)")
         try:
             cid, created = crew_directory.add(con, [getattr(b,k) for k in crew_directory.MEMBER_FIELDS], b.registration_key)
         except ValueError as exc:
             reject(str(exc))
         if created:
+            vra_proposal.synchronize(con)
             audit(con,u["email"],"Cadastro de tripulante","Tripulante incluído no cadastro.",{"matrícula":cid})
         return {"id": cid}
 
@@ -794,12 +797,14 @@ def list_crew_directory(q: str = Query("", max_length=120), page: int = Query(1,
 @app.post("/api/crew-directory/import")
 def import_crew_directory(b: CrewFile, u=Depends(manager)):
     with db() as con:
+        if b.confirm:
+            con.execute("SELECT pg_advisory_xact_lock(592711)")
         try:
             result = crew_directory.import_file(con, b.content, b.confirm)
         except ValueError as e:
             reject(str(e))
         if b.confirm and result["new"]:
-            vra_proposal.prepare(con)
+            vra_proposal.synchronize(con)
             audit(con, u["email"], "Importação de tripulantes",
                   f"{result['new']} incluídos no cadastro.",
                   {"incluídos": result["new"], "existentes": result["existing"]})
@@ -820,7 +825,7 @@ def proposed_roster(scope: Literal["all", "assigned", "uncovered"] = "assigned",
 @app.post("/api/vra-proposal/recalculate")
 def recalculate_vra_proposal(u=Depends(manager)):
     with db() as con:
-        summary = vra_proposal.prepare(con, refresh=True)
+        summary = vra_proposal.synchronize(con)
         if not summary:
             reject("Cadastre os tripulantes antes de recalcular a proposta.")
         audit(con,u["email"],"Revisão da escala proposta","Distribuição semanal conferida.",
@@ -848,6 +853,29 @@ def simulate_roster(b: RosterScenario, u=Depends(manager)):
     with db() as con:
         context = roster_simulation.load(con, b)
     return roster_simulation.simulate(context, b)
+
+
+class RegisteredDisruption(RosterScenario):
+    request_id: UUID
+    test_reserve: Literal[False] = False
+
+
+@app.get("/api/operacao/voos")
+def operational_flights(day: date | None = None, u=Depends(manager)):
+    with db() as con:
+        options = roster_simulation.choices(con,day,include_unstaffed=True)
+    if options["version"] is None:
+        with db() as con:
+            vra_proposal.synchronize(con,allow_empty=True)
+        with db() as con:
+            options = roster_simulation.choices(con,day,include_unstaffed=True)
+    return options
+
+
+@app.post("/api/operacao/disrupcoes")
+def register_disruption(b: RegisteredDisruption, u=Depends(manager)):
+    with db() as con:
+        return roster_operations.register(con,b,u["email"])
 
 
 class Event(BaseModel):

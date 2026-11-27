@@ -127,7 +127,7 @@ def publish_proposal(con, expected_digest):
     old = {(r["member_id"],r["day"]):r["entry"] for r in con.execute(
         """SELECT * FROM member_days WHERE day BETWEEN %s::date-1 AND %s::date+1
            OR entry->>'week'=%s""", (summary["start"],summary["end"],summary["start"]))}
-    changed = 0
+    changes = []
     for key in sorted(days.keys() | old.keys()):
         if key not in days:
             prior=old[key]
@@ -135,7 +135,11 @@ def publish_proposal(con, expected_digest):
                 continue
         before, after = old.get(key),days.get(key)
         if before and after and before.get("source")=="Gestor":
-            raise HTTPException(409,f"A matrícula {key[0]} já possui um período individual em {key[1]:%d/%m/%Y}. Revise antes de publicar.")
+            covered_reserve = (before["kind"]=="Reserva"
+                and datetime.fromisoformat(before["report"]) <= datetime.fromisoformat(after["report"])
+                and datetime.fromisoformat(after["end"]) <= datetime.fromisoformat(before["end"]))
+            if not covered_reserve:
+                raise HTTPException(409,f"A matrícula {key[0]} já possui um período individual em {key[1]:%d/%m/%Y}. Revise antes de publicar.")
         if before and after and before.get("source") == "VRA":
             original = before.get("scheduled_report",before.get("report"))
             if "scheduled_report" in before and original == after["report"]:
@@ -144,8 +148,21 @@ def publish_proposal(con, expected_digest):
                 con.execute("UPDATE member_days SET entry=entry || %s WHERE member_id=%s AND day=%s",
                             (Jsonb({"week":summary["start"]}),*key))
                 before={**before,"week":summary["start"]}
-        changed += write_day(con,*key,before,after)
-    return changed
+        if before != after:
+            changes.append(dict(member_id=key[0],day=key[1].isoformat(),previous=before,current=after))
+    for offset in range(0,len(changes),250):
+        batch = Jsonb(changes[offset:offset+250])
+        con.execute("""WITH edits AS (
+                SELECT * FROM jsonb_to_recordset(%s) AS e(member_id text,day date,previous jsonb,current jsonb)
+            ), saved AS (
+                INSERT INTO member_days SELECT member_id,day,current FROM edits WHERE current IS NOT NULL
+                ON CONFLICT(member_id,day) DO UPDATE SET entry=excluded.entry
+            ), removed AS (
+                DELETE FROM member_days m USING edits e
+                WHERE e.current IS NULL AND (m.member_id,m.day)=(e.member_id,e.day)
+            ) INSERT INTO member_changes(member_id,day,previous,current)
+              SELECT member_id,day,previous,current FROM edits ORDER BY member_id,day""",(batch,))
+    return len(changes)
 
 
 def planned_duty(con, person, day, start, legs, old):

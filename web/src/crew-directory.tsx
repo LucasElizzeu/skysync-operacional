@@ -33,7 +33,7 @@ function LinkCompany({person,companies,close,saved}:{person:Person;companies:str
     try {
       const result=await api<{withdrawn:number}>("crew-directory/"+person.id+"/company",{company});
       const correction = result.withdrawn ? `O vínculo retirou ${result.withdrawn} ${result.withdrawn===1 ? "jornada incompatível" : "jornadas incompatíveis"}. ` : "";
-      saved(`Matrícula ${person.id} vinculada a ${companyLabel(company)}. ${correction}Recalcule a proposta para distribuir os voos.`);
+      saved(`Matrícula ${person.id} vinculada a ${companyLabel(company)}. ${correction}Distribuição de voos atualizada.`);
     } catch(err) {setError(message(err));} finally {setBusy(false);}
   }
   return <Modal title="Vincular companhia" close={close}><form onSubmit={save}>

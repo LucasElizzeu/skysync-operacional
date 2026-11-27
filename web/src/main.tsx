@@ -39,7 +39,7 @@ const pages = [
   { id: "cobertura", name: "Aeroportos", icon: MapPin },
   { id: "voos", name: "Voos", icon: Plane },
   { id: "escala-proposta", name: "Escala proposta", icon: ClipboardList },
-  { id: "simulador", name: "Simulador CP-SAT", icon: Activity, private: true },
+  { id: "simulador", name: "Disrupções e CP-SAT", icon: Activity, private: true },
   { id: "tripulantes", name: "Tripulantes", icon: Users, private: true },
   { id: "auditoria", name: "Auditoria", icon: ClipboardList, private: true },
 ];

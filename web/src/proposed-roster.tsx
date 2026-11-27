@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, Feedback, message, Modal, Pager, Table, useData, type Rec } from "./shared";
+import { Feedback, Modal, Pager, Table, useData, type Rec } from "./shared";
 import { fmt, period } from "./history";
 
 const moment = (stamp: string | null) => stamp
@@ -12,45 +12,17 @@ export function ProposedRoster({ manager }: { manager: boolean }) {
   const [member, setMember] = useState("");
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Rec | null>(null);
-  const [tick, setTick] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");
-  const [calcError, setCalcError] = useState("");
   const params = new URLSearchParams({scope, airport, member, page:String(page)});
-  const {data, error} = useData<Rec>("vra-proposal?" + params, tick);
-  const [confirm,setConfirm]=useState(false);
+  const {data, error} = useData<Rec>("vra-proposal?" + params);
   const summary = data?.summary;
-  async function recalculate() {
-    if (busy) return;
-    setBusy(true);
-    setNotice("");
-    setCalcError("");
-    try {
-      const result = await api<Rec>("vra-proposal/recalculate", {});
-      setPage(1);
-      setTick(v => v + 1);
-      setNotice(`Proposta recalculada com ${fmt(result.participants)} tripulantes no cadastro e ${fmt(result.assigned)} etapas com equipe.`);
-    } catch (e) {
-      setCalcError(message(e));
-    } finally {
-      setBusy(false);
-    }
-  }
   return <section className="panel">
-    <div className="section-row"><h2>Distribuição nos voos da ANAC</h2>
-      {manager && <button className="primary" disabled={busy} onClick={recalculate}>{busy ? "Recalculando…" : "Recalcular proposta"}</button>}
-    </div>
-    <p>Os trechos e horários realizados vêm do histórico VRA da ANAC. As equipes são uma proposta de planejamento do SkySync.</p>
-    {manager && <a className="linkbtn" href="#simulador">Simular uma disrupção com CP-SAT</a>}
-    <Feedback>{calcError}</Feedback><Feedback ok>{notice}</Feedback>
-    {summary && manager && <button className="btn subtle" onClick={()=>setConfirm(true)}>Publicar escalas individuais</button>}
-    {confirm && summary && <Modal title="Publicar escalas individuais" close={()=>setConfirm(false)}>
-      <p>{period(summary.start)} · {fmt(summary.used)} tripulantes · {fmt(summary.assigned)} trechos com equipe. Cada pessoa receberá somente as próprias jornadas. Esta publicação substitui a distribuição de voos publicada para essa semana.</p>
-      <button disabled={busy} className="primary" onClick={async()=>{setBusy(true);setCalcError("");try{const r=await api("vra-proposal/publish",{crew_sha256:summary.crew_sha256});setNotice(r.changed?fmt(r.changed)+" jornadas atualizadas.":"Esta distribuição já está publicada.");}catch(e){setCalcError(message(e));}finally{setBusy(false);setConfirm(false);}}}>Confirmar publicação</button></Modal>}
+    <h2>Distribuição nos voos da ANAC</h2>
+    <p>O SkySync distribui os tripulantes ao atualizar o cadastro. Cada disrupção registrada atualiza as jornadas afetadas.</p>
+    {manager && <a className="linkbtn" href="#simulador">Registrar uma disrupção</a>}
     {summary && <>
       <p>Semana da proposta · {period(summary.start)}</p>
       <p><strong>{fmt(summary.assigned)} etapas com equipe</strong> de {fmt(summary.performed)} realizadas.
-        {" "}{fmt(summary.uncovered)} ficaram sem equipe. As {fmt(summary.cancelled)} canceladas ficam fora da distribuição.</p>
+        {" "}{fmt(summary.uncovered)} ficaram sem equipe. Cancelamentos registrados pelo gestor: {fmt(summary.operational_cancelled || 0)}.</p>
       <p>{fmt(summary.used)} de {fmt(summary.participants)} pessoas receberam trechos, incluindo {fmt(summary.reserves_used)} da reserva.</p>
     </>}
     <details><summary>Como a distribuição foi feita</summary>
@@ -70,13 +42,13 @@ export function ProposedRoster({ manager }: { manager: boolean }) {
         onChange={e=>{setMember(e.target.value.trim());setPage(1);}} /></label>}
     </div>
     <Feedback>{error}</Feedback>
-    <p role="status">{error ? "" : !data ? "Consultando…" : !summary ? "Aguardando a primeira distribuição de equipes para a semana de referência." : fmt(data.total)+" etapas encontradas."}</p>
+    <p role="status">{error ? "" : !data ? "Consultando…" : !summary ? "Cadastre os tripulantes para iniciar a distribuição automática." : fmt(data.total)+" etapas encontradas."}</p>
     {data && data.total>0 && <>
       <Table head={["Voo","Trecho","Partida · Brasília","Chegada · Brasília","Equipe proposta"]}>
         {data.items.map((f:Rec)=><tr key={f.id}>
           <td>{f.company} {f.number}</td><td>{f.origin} → {f.dest}</td>
           <td>{moment(f.dep)}</td><td>{moment(f.arr)}</td>
-          <td>{f.seats === 0 ? "Sem equipe proposta" : manager ?
+          <td>{f.cancelled ? "Cancelado pelo gestor" : f.seats === 0 ? "Sem equipe" : manager ?
             <button className="linkbtn" aria-label={`Ver equipe proposta de ${f.company} ${f.number}, ${f.origin} a ${f.dest}, ${moment(f.dep)}`}
               onClick={()=>setSelected(f)}>Ver {f.seats} tripulantes</button> : f.seats+" tripulantes"}</td>
         </tr>)}

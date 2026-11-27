@@ -20,13 +20,16 @@ def snapshot(con):
     return con.execute("SELECT created,summary FROM vra_proposal_summary WHERE id=1").fetchone()
 
 
-def choices(con, day):
+def choices(con, day, include_unstaffed=False):
     saved = snapshot(con)
-    days = [r["day"] for r in con.execute("""SELECT DISTINCT dep::date AS day FROM vra_proposal_legs
-            WHERE cardinality(crew)>0 ORDER BY day""")]
-    selected = day or (days[0] if days else None)
-    flights = con.execute("""SELECT id, company, number, origin, dest, dep, crew FROM vra_proposal_legs
-        WHERE dep::date=%s AND cardinality(crew)>0 ORDER BY dep,id""", (selected,)).fetchall()
+    condition = "NOT cancelled AND dep IS NOT NULL AND arr>dep"
+    if not include_unstaffed:
+        condition += " AND cardinality(crew)>0"
+    days = [r["day"] for r in con.execute(f"""SELECT DISTINCT dep::date AS day FROM vra_proposal_legs
+            WHERE {condition} ORDER BY day""")]
+    selected = day if day in days else (days[0] if days else None)
+    flights = con.execute(f"""SELECT id, company, number, origin, dest, dep, crew FROM vra_proposal_legs
+        WHERE dep::date=%s AND {condition} ORDER BY (cardinality(crew)>0) DESC,dep,id""", (selected,)).fetchall()
     ids = {cid for leg in flights for cid in leg["crew"]}
     people = con.execute("""SELECT id,first_name || ' ' || last_name AS name,role FROM crew_directory
         WHERE id=ANY(%s) ORDER BY id""", (sorted(ids),)).fetchall()
@@ -34,14 +37,15 @@ def choices(con, day):
                 flights=flights, people={p["id"]:p for p in people})
 
 
-def load(con, request):
-    saved = snapshot(con)
+def load(con, request, *, operational=False):
+    saved = (con.execute("SELECT created,summary FROM vra_proposal_summary WHERE id=1 FOR UPDATE").fetchone()
+             if operational else snapshot(con))
     if not saved or saved["created"] != request.version:
         raise HTTPException(409,"A proposta mudou. Atualize a lista de voos e simule novamente.")
     legs = con.execute("""SELECT id,company,number,origin,dest,dep,arr,crew FROM vra_proposal_legs
         WHERE coalesce(rotation_id,id)=(SELECT coalesce(rotation_id,id) FROM vra_proposal_legs
-            WHERE id=%s AND cardinality(crew)>0) AND cardinality(crew)>0 ORDER BY dep,id""",
-        (request.flight_id,)).fetchall()
+            WHERE id=%s AND NOT cancelled AND (%s OR cardinality(crew)>0)) AND NOT cancelled
+            AND dep IS NOT NULL AND arr>dep ORDER BY dep,id""",(request.flight_id,operational)).fetchall()
     if not legs:
         raise HTTPException(404,"O voo escolhido não tem equipe nesta proposta.")
     base, company = legs[0]["origin"], legs[0]["company"]
@@ -56,7 +60,9 @@ def load(con, request):
             stamp = stamp.replace(tzinfo=BRASILIA)
         return (stamp - epoch) // MINUTE
 
-    members = {cid:Member(cid,False) for cid in people}
+    zone = ZoneInfo(airport_zones(con)[base])
+    offset = int((epoch.astimezone(zone).utcoffset()-epoch.utcoffset()).total_seconds()/60)
+    members = {cid:Member(cid,False,day_offset=offset) for cid in people}
     fixed = con.execute("""SELECT min(dep) AS first,max(arr) AS last,crew FROM vra_proposal_legs
         WHERE crew && %s::text[] AND NOT (id=ANY(%s)) GROUP BY coalesce(rotation_id,id),crew""",
         (list(people),[f["id"] for f in legs])).fetchall()
@@ -69,7 +75,10 @@ def load(con, request):
                 members[cid].minutes += end-start
     blocks = defaultdict(list)
     reserves = defaultdict(list)
-    zone = ZoneInfo(airport_zones(con)[base])
+    for row in con.execute("""SELECT member_id,begins,ends,leg_ids FROM vra_duty_absences
+            WHERE member_id=ANY(%s)""",(list(people),)):
+        blocks[row["member_id"]].append((minutes(row["begins"]),minutes(row["ends"])))
+        members[row["member_id"]].absent_legs |= frozenset(row["leg_ids"])
     for row in con.execute("""SELECT member_id,day,entry FROM member_days WHERE member_id=ANY(%s)
         AND day BETWEEN %s::date-2 AND %s::date+8 AND entry->>'source'='Gestor'""",
         (list(people),week,week)):
@@ -118,7 +127,8 @@ def simulate(context, request):
         member = members[cid]
         duty_reserves = reserves.get(cid, ())
         if duty_reserves:
-            member = Member(cid,member.reserve,member.shifts.copy(),member.minutes)
+            member = Member(cid,member.reserve,member.shifts.copy(),member.minutes,
+                            day_offset=member.day_offset,absent_legs=member.absent_legs)
             for begin,finish in duty_reserves:
                 if begin <= start and end <= finish:
                     # A convocação ocupa a reserva publicada e conta uma única jornada.
@@ -128,7 +138,7 @@ def simulate(context, request):
                 elif 0 <= begin < 7*1440:
                     member.shifts.append((begin,finish))
                     member.minutes += finish-begin
-        rotation = Rotation(first["origin"],people[cid]["company"],start,end,())
+        rotation = Rotation(first["origin"],people[cid]["company"],start,end,tuple(map(int,flights)))
         return (member.available(rotation)
                 and not any(start < b and end > a for a,b in blocks[cid]))
 

@@ -119,6 +119,53 @@ def test_simulador_cpsat_jornada_real(clients):
     assert manager.get(path).json() == options
 
 
+def test_cadastro_disrupcao_e_publicacao_automaticos(clients):
+    from backend.store import db
+    from psycopg.types.json import Jsonb
+    manager, member = clients
+    flights, events = "/api/operacao/voos","/api/operacao/disrupcoes"
+    assert member.get(flights).status_code == 403
+    with db() as con:
+        con.execute("INSERT INTO vra_proposal_summary(id,summary) VALUES (1,%s)",(Jsonb(dict(
+            start="2026-09-21",end="2026-09-27",cancelled=0,source_sha256="teste")),))
+        con.execute("""INSERT INTO vra_proposal_legs(id,day,company,number,origin,dest,dep,arr,crew) VALUES
+            (1,'2026-09-21','AZU','101','MAO','BEL','2026-09-21 08:00','2026-09-21 09:00','{}'),
+            (2,'2026-09-21','AZU','102','BEL','MAO','2026-09-21 09:40','2026-09-21 10:40','{}')""")
+    options = manager.get(flights).json()
+    assert len(options["flights"])==2 and not options["flights"][0]["crew"]
+    roles = ["Comandante","Copiloto"]+["Tripulante de Cabine"]*4+["Comandante"]
+    lines = ["ID | Nome | Sobrenome | Cargo | Base | Status | Companhia"]
+    lines.extend(f"{i} | Pessoa | Silva | {role} | MAO | Disponível | AZU" for i,role in enumerate(roles,100))
+    assert manager.post("/api/crew-directory/import",json={"content":"\n".join(lines),"confirm":True}).status_code==200
+    def request(kind,**fields):
+        opts = manager.get(flights).json()
+        return dict(version=opts["version"],flight_id=1,kind=kind,request_id=str(uuid.uuid4()),**fields)
+    absent = request("Indisponibilidade de tripulante",member_id="100")
+    assert member.post(events,json=absent).status_code==403
+    assert manager.post(events,json=absent|{"test_reserve":True}).status_code==422
+    res = manager.post(events,json=absent)
+    assert res.status_code==200,res.text
+    result = res.json()
+    assert result["published_days"]==2 and result["legs"][0]["after"]["crew"]==["101","102","103","104","105","106"]
+    assert manager.post(events,json=absent).json()==result
+    assert manager.post(events,json=absent|{"member_id":"101"}).status_code==409
+    assert manager.post(events,json=absent|{"request_id":str(uuid.uuid4())}).status_code==409
+    assert manager.post("/api/crew-directory",json=dict(first_name="Nova",last_name="Pessoa",
+        role="Tripulante de Cabine",base="GRU",company="TAM",status="Reserva")).status_code==201
+    opts=manager.get(flights).json()
+    assert "100" not in opts["flights"][0]["crew"]
+    delayed=manager.post(events,json=request("Atraso",delay=60)).json()
+    assert delayed["published_days"]==6 and delayed["legs"][1]["after"]["dep"][11:16]=="10:30"
+    cancelled=manager.post(events,json=request("Cancelamento"))
+    assert cancelled.status_code==200,cancelled.text
+    assert [l["status"] for l in cancelled.json()["legs"]]==["Cancelado","Sem equipe"]
+    assert [f["id"] for f in manager.get(flights).json()["flights"]]==[2]
+    with db() as con:
+        assert not con.execute("SELECT 1 FROM member_days").fetchone()
+        assert con.execute("SELECT count(*) AS n FROM vra_disruptions").fetchone()["n"]==3
+        assert con.execute("SELECT count(*) AS n FROM member_changes").fetchone()["n"]==20
+
+
 def test_historico_vra_e_cadastro_do_txt(clients):
     manager, reader = clients
     from backend.store import db
@@ -610,7 +657,8 @@ def test_published_rotation_crossing_midnight(clients):
     assert member.post("/api/minha-escala/ativar",json={"invitation":code}).status_code==200
     summary=dict(start="2026-09-21",end="2026-09-27",crew_sha256="d"*64)
     with db() as con:
-        con.execute("INSERT INTO vra_proposal_summary(id,summary) VALUES(1,%s)",(Jsonb(summary),))
+        con.execute("DELETE FROM vra_proposal_legs")
+        con.execute("UPDATE vra_proposal_summary SET summary=%s WHERE id=1",(Jsonb(summary),))
         con.execute("""INSERT INTO vra_proposal_legs VALUES
            (1,'2026-09-22','GLO','1','MAO','BEL','2026-09-22 23:30','2026-09-23 00:40',%s,1),
            (2,'2026-09-23','GLO','2','BEL','MAO','2026-09-23 01:30','2026-09-23 02:40',%s,1)""",([cid],[cid]))
@@ -659,7 +707,8 @@ def test_vinculo_de_cadastro_legado_e_retirada_auditavel(clients):
     manager,member=clients
     path="/api/crew-directory"
     header="ID | Nome | Sobrenome | Cargo | Base | Status"
-    person="700 | Ana | Lima | Comandante | MAO | Disponível"
+    # Base cadastrada sem partidas no recorte: mantém o fluxo de vínculo explícito.
+    person="700 | Ana | Lima | Comandante | LAZ | Disponível"
     def upload(txt):
         return manager.post(path+"/import",json={"content":txt,"confirm":True})
     assert upload(header+"\n"+person).json()["new"]==1

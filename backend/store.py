@@ -64,7 +64,7 @@ def init():
         con.execute(crew_directory_schema)
         con.execute(personal.SCHEMA)
         con.execute(vra_proposal.SCHEMA)
-        vra_proposal.prepare(con)
+        vra_proposal.synchronize(con)
         for table in ("auditlog", "versions"):
             con.execute(
                 f"CREATE OR REPLACE TRIGGER immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON {table} FOR EACH STATEMENT EXECUTE FUNCTION protect_log()"

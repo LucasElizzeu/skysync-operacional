@@ -1,10 +1,11 @@
 """Pré-cadastro de pessoal do TXT, independente de versões de escala."""
 import re
 import secrets
-from collections import Counter
+from collections import Counter, defaultdict
 
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
+from .crew_rotations import COMPOSITION
 
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS crew_directory (
@@ -28,6 +29,40 @@ ROLES = {"Comandante", "Copiloto", "Tripulante de Cabine"}
 def companies(con):
     return [r["code"] for r in con.execute("""SELECT DISTINCT jsonb_array_elements_text(info->'companies') AS code
         FROM vra_weeks ORDER BY code""")]
+
+
+def assign_legacy_companies(con):
+    """Vincula apenas fichas do TXT sem companhia, agrupando as funções na base."""
+    rows = con.execute("SELECT id,base,role,company FROM crew_directory ORDER BY id").fetchall()
+    if all(p["company"] for p in rows):
+        return 0
+    traffic = defaultdict(dict)
+    for row in con.execute("""SELECT origin,company,count(*) AS flights FROM vra_flights
+            WHERE status='REALIZADO' GROUP BY origin,company ORDER BY origin,flights DESC,company"""):
+        traffic[row["origin"]][row["company"]] = row["flights"]
+    counts = defaultdict(Counter)
+    waiting = defaultdict(list)
+    for p in rows:
+        key = (p["base"],p["role"])
+        if p["company"]:
+            counts[key][p["company"]] += 1
+        elif traffic[p["base"]]:
+            waiting[key].append(p["id"])
+    links = []
+    for base,role in sorted(waiting):
+        demand = traffic[base]
+        seats = COMPOSITION[role]
+        current = counts[base,role]
+        for cid in waiting[base,role]:
+            # Distribui blocos de uma equipe na proporção de partidas da base.
+            company = min(demand,key=lambda c: ((current[c]//seats+1)/demand[c],c))
+            links.append({"id":cid,"company":company})
+            current[company] += 1
+    if links:
+        con.execute("""UPDATE crew_directory p SET company=l.company
+            FROM jsonb_to_recordset(%s) AS l(id text,company text)
+            WHERE p.id=l.id AND p.company IS NULL""", (Jsonb(links),))
+    return len(links)
 
 
 def person(fields):
